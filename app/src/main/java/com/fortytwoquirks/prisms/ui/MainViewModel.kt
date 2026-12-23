@@ -304,6 +304,14 @@ class MainViewModel(
         }
     }
 
+    fun markThreadsRead(threadIds: Set<Long>) {
+        if (threadIds.isEmpty()) return
+        viewModelScope.launch {
+            threadIds.forEach { repository.markThreadRead(it) }
+            emit("Marked ${threadIds.size} conversation(s) as read")
+        }
+    }
+
     fun archiveThread(threadId: Long) {
         viewModelScope.launch {
             repository.settingsStore.setThreadArchived(threadId, true)
@@ -311,6 +319,20 @@ class MainViewModel(
                 viewModelScope.launch {
                     repository.settingsStore.setThreadArchived(threadId, false)
                     emit("Conversation restored")
+                }
+            }
+        }
+    }
+
+    fun archiveThreads(threadIds: Set<Long>) {
+        if (threadIds.isEmpty()) return
+        viewModelScope.launch {
+            threadIds.forEach { repository.settingsStore.setThreadArchived(it, true) }
+            val count = threadIds.size
+            emitWithUndo("Archived $count conversation(s)") {
+                viewModelScope.launch {
+                    threadIds.forEach { repository.settingsStore.setThreadArchived(it, false) }
+                    emit("Restored $count conversation(s)")
                 }
             }
         }
@@ -328,39 +350,71 @@ class MainViewModel(
     }
 
     fun deleteSms(smsId: Long) {
-        if (smsId in _pendingDeletedMessageIds.value) return
-        _pendingDeletedMessageIds.update { it + smsId }
-        val job = viewModelScope.launch {
-            delay(UNDO_WINDOW_MS)
-            repository.deleteSms(smsId)
-            pendingMessageDeleteJobs.remove(smsId)
-            _pendingDeletedMessageIds.update { it - smsId }
-        }
-        pendingMessageDeleteJobs[smsId] = job
+        deleteMessages(setOf(smsId))
+    }
 
-        emitWithUndo("Message deleted") {
-            pendingMessageDeleteJobs.remove(smsId)?.cancel()
-            _pendingDeletedMessageIds.update { it - smsId }
-            emit("Message restored")
+    fun deleteMessages(smsIds: Set<Long>) {
+        val targets = smsIds.filter { it !in _pendingDeletedMessageIds.value }.toSet()
+        if (targets.isEmpty()) return
+        _pendingDeletedMessageIds.update { it + targets }
+        targets.forEach { smsId ->
+            val job = viewModelScope.launch {
+                delay(UNDO_WINDOW_MS)
+                repository.deleteSms(smsId)
+                pendingMessageDeleteJobs.remove(smsId)
+                _pendingDeletedMessageIds.update { it - smsId }
+            }
+            pendingMessageDeleteJobs[smsId] = job
+        }
+
+        val label = if (targets.size == 1) "Message deleted" else "Deleted ${targets.size} messages"
+        emitWithUndo(label) {
+            targets.forEach { smsId -> pendingMessageDeleteJobs.remove(smsId)?.cancel() }
+            _pendingDeletedMessageIds.update { it - targets }
+            emit(if (targets.size == 1) "Message restored" else "Restored ${targets.size} messages")
+        }
+    }
+
+    fun toggleStarMessages(smsIds: Set<Long>) {
+        if (smsIds.isEmpty()) return
+        viewModelScope.launch {
+            val selected = messages.value.filter { it.id in smsIds }
+            if (selected.isEmpty()) return@launch
+            val shouldUnstar = selected.all { it.isStarred }
+            selected.forEach { msg ->
+                if (msg.isStarred == shouldUnstar) {
+                    repository.toggleStar(msg.id)
+                }
+            }
+            val verb = if (shouldUnstar) "Unstarred" else "Starred"
+            emit("$verb ${selected.size} message(s)")
         }
     }
 
     fun deleteThread(threadId: Long) {
-        if (threadId in _pendingDeletedThreadIds.value) return
-        if (_openThreadId.value == threadId) _openThreadId.value = null
-        _pendingDeletedThreadIds.update { it + threadId }
-        val job = viewModelScope.launch {
-            delay(UNDO_WINDOW_MS)
-            repository.deleteThread(threadId)
-            pendingThreadDeleteJobs.remove(threadId)
-            _pendingDeletedThreadIds.update { it - threadId }
-        }
-        pendingThreadDeleteJobs[threadId] = job
+        deleteThreads(setOf(threadId))
+    }
 
-        emitWithUndo("Conversation deleted") {
-            pendingThreadDeleteJobs.remove(threadId)?.cancel()
-            _pendingDeletedThreadIds.update { it - threadId }
-            emit("Conversation restored")
+    fun deleteThreads(threadIds: Set<Long>) {
+        val targets = threadIds.filter { it !in _pendingDeletedThreadIds.value }.toSet()
+        if (targets.isEmpty()) return
+        if (_openThreadId.value in targets) _openThreadId.value = null
+        _pendingDeletedThreadIds.update { it + targets }
+        targets.forEach { threadId ->
+            val job = viewModelScope.launch {
+                delay(UNDO_WINDOW_MS)
+                repository.deleteThread(threadId)
+                pendingThreadDeleteJobs.remove(threadId)
+                _pendingDeletedThreadIds.update { it - threadId }
+            }
+            pendingThreadDeleteJobs[threadId] = job
+        }
+
+        val label = if (targets.size == 1) "Conversation deleted" else "Deleted ${targets.size} conversations"
+        emitWithUndo(label) {
+            targets.forEach { threadId -> pendingThreadDeleteJobs.remove(threadId)?.cancel() }
+            _pendingDeletedThreadIds.update { it - targets }
+            emit(if (targets.size == 1) "Conversation restored" else "Restored ${targets.size} conversations")
         }
     }
 

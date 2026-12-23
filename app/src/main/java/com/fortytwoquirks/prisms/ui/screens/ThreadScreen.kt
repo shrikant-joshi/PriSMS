@@ -1,6 +1,8 @@
 package com.fortytwoquirks.prisms.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,16 +21,20 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AlarmAdd
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.AlertDialog
@@ -55,6 +61,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,7 +84,9 @@ fun ThreadScreen(
     onSend: (threadId: Long, address: String, body: String) -> Unit,
     onScheduleSend: (address: String, name: String, body: String, atMillis: Long) -> Unit,
     onToggleStar: (Long) -> Unit,
+    onToggleStarMessages: (Set<Long>) -> Unit,
     onDeleteMessage: (Long) -> Unit,
+    onDeleteMessages: (Set<Long>) -> Unit,
     onDeleteThread: (Long) -> Unit,
     onMoveCategory: (address: String, category: SmsCategory) -> Unit,
     onBlockSender: (String) -> Unit,
@@ -95,15 +104,72 @@ fun ThreadScreen(
     var menuExpanded by remember { mutableStateOf(false) }
     var categoryMenuExpanded by remember { mutableStateOf(false) }
     var selectedMessage by remember { mutableStateOf<SmsMessageModel?>(null) }
+    var selectedMessageIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    val selectionMode = selectedMessageIds.isNotEmpty()
     var showScheduleDialog by remember { mutableStateOf(false) }
     var confirmDeleteThread by remember { mutableStateOf(false) }
     var confirmBlockSender by remember { mutableStateOf(false) }
     var confirmDeleteMessage by remember { mutableStateOf<SmsMessageModel?>(null) }
+    var confirmBulkDeleteMessages by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = selectionMode) {
+        selectedMessageIds = emptySet()
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         modifier = Modifier.imePadding(),
         topBar = {
+            if (selectionMode) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                    navigationIcon = {
+                        IconButton(onClick = { selectedMessageIds = emptySet() }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear selection")
+                        }
+                    },
+                    title = {
+                        Text(
+                            text = "${selectedMessageIds.size} selected",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    actions = {
+                        IconButton(onClick = {
+                            val allIds = sortedMessages.map { it.id }.toSet()
+                            selectedMessageIds = if (selectedMessageIds.size >= allIds.size && allIds.isNotEmpty()) {
+                                emptySet()
+                            } else {
+                                allIds
+                            }
+                        }) {
+                            Icon(Icons.Default.SelectAll, contentDescription = "Select all messages")
+                        }
+                        IconButton(onClick = {
+                            val combined = sortedMessages
+                                .filter { it.id in selectedMessageIds }
+                                .joinToString("\n\n") { it.body }
+                            if (combined.isNotBlank()) {
+                                copyToClipboard(context, "SMS", combined)
+                                onCopyToast("Copied ${selectedMessageIds.size} message(s)")
+                            }
+                            selectedMessageIds = emptySet()
+                        }) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy selected")
+                        }
+                        IconButton(onClick = {
+                            onToggleStarMessages(selectedMessageIds)
+                            selectedMessageIds = emptySet()
+                        }) {
+                            Icon(Icons.Default.Star, contentDescription = "Star selected", tint = AppPalette.Amber)
+                        }
+                        IconButton(onClick = { confirmBulkDeleteMessages = true }) {
+                            Icon(Icons.Default.Delete, contentDescription = "Delete selected", tint = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                )
+            } else {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                 navigationIcon = {
@@ -192,6 +258,7 @@ fun ThreadScreen(
                     }
                 }
             )
+            }
         },
         bottomBar = {
             Surface(
@@ -252,9 +319,22 @@ fun ThreadScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(sortedMessages, key = { it.id }) { msg ->
+                val isSelected = msg.id in selectedMessageIds
                 MessageBubble(
                     msg = msg,
-                    onTap = { selectedMessage = msg },
+                    isSelected = isSelected,
+                    onTap = {
+                        if (selectionMode) {
+                            selectedMessageIds = if (isSelected) selectedMessageIds - msg.id
+                            else selectedMessageIds + msg.id
+                        } else {
+                            selectedMessage = msg
+                        }
+                    },
+                    onLongPress = {
+                        selectedMessageIds = if (isSelected) selectedMessageIds - msg.id
+                        else selectedMessageIds + msg.id
+                    },
                     onCopyOtp = { otp ->
                         copyToClipboard(context, "OTP", otp)
                         onCopyToast("Copied OTP $otp")
@@ -352,6 +432,31 @@ fun ThreadScreen(
             },
             dismissButton = {
                 TextButton(onClick = { confirmDeleteMessage = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (confirmBulkDeleteMessages) {
+        val count = selectedMessageIds.size
+        AlertDialog(
+            onDismissRequest = { confirmBulkDeleteMessages = false },
+            title = { Text("Delete $count message${if (count == 1) "" else "s"}?") },
+            text = {
+                Text("Delete the selected message(s) from $displayName? You'll also have a few seconds to undo after confirming.")
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        confirmBulkDeleteMessages = false
+                        val toDelete = selectedMessageIds
+                        selectedMessageIds = emptySet()
+                        onDeleteMessages(toDelete)
+                    }
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmBulkDeleteMessages = false }) { Text("Cancel") }
             }
         )
     }
@@ -456,37 +561,65 @@ fun ThreadScreen(
 @Composable
 private fun MessageBubble(
     msg: SmsMessageModel,
+    isSelected: Boolean,
     onTap: () -> Unit,
+    onLongPress: () -> Unit,
     onCopyOtp: (String) -> Unit
 ) {
     val isIncoming = msg.isIncoming
-    val bubbleColor = if (isIncoming) {
-        MaterialTheme.colorScheme.surfaceContainer
-    } else {
-        MaterialTheme.colorScheme.primaryContainer
+    val bubbleColor = when {
+        isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+        isIncoming -> MaterialTheme.colorScheme.surfaceContainer
+        else -> MaterialTheme.colorScheme.primaryContainer
     }
-    val textColor = if (isIncoming) {
-        MaterialTheme.colorScheme.onSurface
-    } else {
-        MaterialTheme.colorScheme.onPrimaryContainer
+    val textColor = when {
+        isSelected -> MaterialTheme.colorScheme.onBackground
+        isIncoming -> MaterialTheme.colorScheme.onSurface
+        else -> MaterialTheme.colorScheme.onPrimaryContainer
     }
 
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (isSelected) Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f))
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                else Modifier
+            ),
         horizontalAlignment = if (isIncoming) Alignment.Start else Alignment.End
     ) {
-        Surface(
-            shape = RoundedCornerShape(
-                topStart = 18.dp,
-                topEnd = 18.dp,
-                bottomStart = if (isIncoming) 4.dp else 18.dp,
-                bottomEnd = if (isIncoming) 18.dp else 4.dp
-            ),
-            color = bubbleColor,
-            modifier = Modifier
-                .widthIn(max = 310.dp)
-                .combinedClickable(onClick = onTap, onLongClick = onTap)
-        ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (isSelected && isIncoming) {
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.Check,
+                        contentDescription = "Selected",
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+            }
+            Surface(
+                shape = RoundedCornerShape(
+                    topStart = 18.dp,
+                    topEnd = 18.dp,
+                    bottomStart = if (isIncoming) 4.dp else 18.dp,
+                    bottomEnd = if (isIncoming) 18.dp else 4.dp
+                ),
+                color = bubbleColor,
+                modifier = Modifier
+                    .widthIn(max = 310.dp)
+                    .combinedClickable(onClick = onTap, onLongClick = onLongPress)
+            ) {
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                 Text(
                     text = msg.body,
@@ -519,6 +652,24 @@ private fun MessageBubble(
                             )
                         }
                     }
+                }
+            }
+            }
+            if (isSelected && !isIncoming) {
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.Check,
+                        contentDescription = "Selected",
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(14.dp)
+                    )
                 }
             }
         }

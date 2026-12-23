@@ -1,8 +1,10 @@
 package com.fortytwoquirks.prisms.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,12 +29,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MarkEmailRead
 import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Inbox
@@ -86,7 +90,7 @@ import com.fortytwoquirks.prisms.ui.components.reminderColor
 import com.fortytwoquirks.prisms.ui.theme.AppPalette
 import kotlinx.coroutines.flow.distinctUntilChanged
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun InboxScreen(
     threads: List<SmsThreadSummary>,
@@ -108,7 +112,10 @@ fun InboxScreen(
     onNewMessage: (address: String) -> Unit,
     onCopyOtp: (String) -> Unit,
     onDeleteThread: (Long) -> Unit,
+    onDeleteThreads: (Set<Long>) -> Unit,
     onArchiveThread: (Long) -> Unit,
+    onArchiveThreads: (Set<Long>) -> Unit,
+    onMarkThreadsRead: (Set<Long>) -> Unit,
     onToggleThreadStar: (Long) -> Unit,
     onMarkThreadRead: (Long) -> Unit,
     onMoveSenderCategory: (address: String, category: SmsCategory) -> Unit,
@@ -118,13 +125,20 @@ fun InboxScreen(
     var showNewDialog by remember { mutableStateOf(false) }
     var categoryPickerThread by remember { mutableStateOf<SmsThreadSummary?>(null) }
     var confirmDeleteThread by remember { mutableStateOf<SmsThreadSummary?>(null) }
+    var confirmBulkDelete by remember { mutableStateOf(false) }
     var confirmBlockSender by remember { mutableStateOf<SmsThreadSummary?>(null) }
+    var selectedThreadIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    val selectionMode = selectedThreadIds.isNotEmpty()
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
-    BackHandler(enabled = searchExpanded) {
-        onSearchChange("")
-        searchExpanded = false
+    BackHandler(enabled = selectionMode || searchExpanded) {
+        if (selectionMode) {
+            selectedThreadIds = emptySet()
+        } else {
+            onSearchChange("")
+            searchExpanded = false
+        }
     }
 
     val pagerSwipeEnabled = leftSwipeAction == SwipeAction.TAB_CHANGE || rightSwipeAction == SwipeAction.TAB_CHANGE
@@ -222,7 +236,66 @@ fun InboxScreen(
                 }
             }
 
-            if (searchExpanded) {
+            if (selectionMode) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = { selectedThreadIds = emptySet() }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear selection")
+                        }
+                        Text(
+                            text = "${selectedThreadIds.size} selected",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = {
+                            val currentPageIds = visibleThreads.filter { t ->
+                                when (activeFilter) {
+                                    InboxFilter.PERSONAL -> t.category == SmsCategory.PERSONAL
+                                    InboxFilter.TRANSACTIONS -> t.category == SmsCategory.TRANSACTIONS
+                                    InboxFilter.PROMOTIONS -> t.category == SmsCategory.PROMOTIONS
+                                    InboxFilter.STARRED -> t.isStarred
+                                    InboxFilter.ALL -> true
+                                }
+                            }.map { it.threadId }.toSet()
+                            selectedThreadIds = if (selectedThreadIds.size >= currentPageIds.size && currentPageIds.isNotEmpty()) {
+                                emptySet()
+                            } else {
+                                currentPageIds
+                            }
+                        }) {
+                            Icon(Icons.Default.SelectAll, contentDescription = "Select all")
+                        }
+                        IconButton(onClick = {
+                            onMarkThreadsRead(selectedThreadIds)
+                            selectedThreadIds = emptySet()
+                        }) {
+                            Icon(Icons.Default.MarkEmailRead, contentDescription = "Mark selected read")
+                        }
+                        IconButton(onClick = {
+                            onArchiveThreads(selectedThreadIds)
+                            selectedThreadIds = emptySet()
+                        }) {
+                            Icon(Icons.Default.Archive, contentDescription = "Archive selected")
+                        }
+                        IconButton(onClick = { confirmBulkDelete = true }) {
+                            Icon(
+                                Icons.Default.Delete,
+                                contentDescription = "Delete selected",
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            } else if (searchExpanded) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -334,8 +407,22 @@ fun InboxScreen(
                             contentPadding = PaddingValues(bottom = 84.dp)
                         ) {
                             items(filteredThreads, key = { "${pageFilter.name}_${it.threadId}" }) { thread ->
-                                val rowLeftActive = leftSwipeAction !in setOf(SwipeAction.TAB_CHANGE, SwipeAction.NONE)
-                                val rowRightActive = rightSwipeAction !in setOf(SwipeAction.TAB_CHANGE, SwipeAction.NONE)
+                                val isSelected = thread.threadId in selectedThreadIds
+                                val rowLeftActive = !selectionMode && leftSwipeAction !in setOf(SwipeAction.TAB_CHANGE, SwipeAction.NONE)
+                                val rowRightActive = !selectionMode && rightSwipeAction !in setOf(SwipeAction.TAB_CHANGE, SwipeAction.NONE)
+
+                                val handleClick: () -> Unit = {
+                                    if (selectionMode) {
+                                        selectedThreadIds = if (isSelected) selectedThreadIds - thread.threadId
+                                        else selectedThreadIds + thread.threadId
+                                    } else {
+                                        onOpenThread(thread.threadId)
+                                    }
+                                }
+                                val handleLongClick: () -> Unit = {
+                                    selectedThreadIds = if (isSelected) selectedThreadIds - thread.threadId
+                                    else selectedThreadIds + thread.threadId
+                                }
 
                                 if (rowLeftActive || rowRightActive) {
                                     val dismissState = rememberSwipeToDismissBoxState(
@@ -389,7 +476,9 @@ fun InboxScreen(
                                         content = {
                                             ThreadRow(
                                                 thread = thread,
-                                                onClick = { onOpenThread(thread.threadId) },
+                                                isSelected = isSelected,
+                                                onClick = handleClick,
+                                                onLongClick = handleLongClick,
                                                 onCopyOtp = { otp ->
                                                     copyToClipboard(context, "OTP", otp)
                                                     onCopyOtp(otp)
@@ -400,7 +489,9 @@ fun InboxScreen(
                                 } else {
                                     ThreadRow(
                                         thread = thread,
-                                        onClick = { onOpenThread(thread.threadId) },
+                                        isSelected = isSelected,
+                                        onClick = handleClick,
+                                        onLongClick = handleLongClick,
                                         onCopyOtp = { otp ->
                                             copyToClipboard(context, "OTP", otp)
                                             onCopyOtp(otp)
@@ -610,6 +701,31 @@ fun InboxScreen(
         )
     }
 
+    if (confirmBulkDelete) {
+        val count = selectedThreadIds.size
+        AlertDialog(
+            onDismissRequest = { confirmBulkDelete = false },
+            title = { Text("Delete $count conversation${if (count == 1) "" else "s"}?") },
+            text = {
+                Text("Delete the selected conversation(s)? You'll also have a few seconds to undo after confirming.")
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        confirmBulkDelete = false
+                        val toDelete = selectedThreadIds
+                        selectedThreadIds = emptySet()
+                        onDeleteThreads(toDelete)
+                    }
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmBulkDelete = false }) { Text("Cancel") }
+            }
+        )
+    }
+
     confirmBlockSender?.let { target ->
         AlertDialog(
             onDismissRequest = { confirmBlockSender = null },
@@ -642,32 +758,41 @@ private fun swipeVisuals(action: SwipeAction) = when (action) {
     SwipeAction.TAB_CHANGE, SwipeAction.NONE -> Color.Transparent to null
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ThreadRow(
     thread: SmsThreadSummary,
+    isSelected: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     onCopyOtp: (String) -> Unit
 ) {
     val unread = thread.unreadCount > 0
     val accent = categoryColor(thread.category)
-    val rowBg = if (unread) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f)
-    } else {
-        MaterialTheme.colorScheme.background
+    val rowBg = when {
+        isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+        unread -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f)
+        else -> MaterialTheme.colorScheme.background
     }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(rowBg)
-            .clickable(onClick = onClick),
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
                 .width(3.dp)
                 .height(62.dp)
-                .background(if (unread) MaterialTheme.colorScheme.primary else Color.Transparent)
+                .background(
+                    when {
+                        isSelected -> MaterialTheme.colorScheme.primary
+                        unread -> MaterialTheme.colorScheme.primary
+                        else -> Color.Transparent
+                    }
+                )
         )
 
         Row(
@@ -676,12 +801,29 @@ private fun ThreadRow(
                 .padding(start = 11.dp, end = 14.dp, top = 9.dp, bottom = 9.dp),
             verticalAlignment = Alignment.Top
         ) {
-            SenderAvatar(
-                name = thread.displayName,
-                size = 40.dp,
-                accentOverride = accent,
-                isUnread = unread
-            )
+            if (isSelected) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.Check,
+                        contentDescription = "Selected",
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            } else {
+                SenderAvatar(
+                    name = thread.displayName,
+                    size = 40.dp,
+                    accentOverride = accent,
+                    isUnread = unread
+                )
+            }
             Spacer(Modifier.width(11.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(
