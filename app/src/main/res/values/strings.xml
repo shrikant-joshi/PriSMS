@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SMS Revival</string>
+    <string name="channel_personal">Personal Messages</string>
+    <string name="channel_otp">OTP &amp; Verification Codes</string>
+    <string name="channel_transactions">Transactions &amp; Alerts</string>
+    <string name="channel_promotions">Promotions (Silent)</string>
+    <string name="channel_reminders">Smart &amp; Custom Reminders</string>
+    <string name="channel_scheduled">Scheduled Messages Status</string>
+</resources>
