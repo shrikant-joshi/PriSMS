@@ -12,12 +12,18 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.fortytwoquirks.prisms.domain.AccentTheme
 import com.fortytwoquirks.prisms.domain.AutoCleanRules
+import com.fortytwoquirks.prisms.domain.DEFAULT_QUICK_REPLY_PILLS
 import com.fortytwoquirks.prisms.domain.FontSizeOption
+import com.fortytwoquirks.prisms.domain.LaunchFolder
+import com.fortytwoquirks.prisms.domain.NotificationPreferences
 import com.fortytwoquirks.prisms.domain.SwipeAction
 import com.fortytwoquirks.prisms.domain.ThemeMode
+import com.fortytwoquirks.prisms.domain.TimeFormatOption
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "prisms_prefs")
 
@@ -25,6 +31,12 @@ data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.AMOLED,
     val accentTheme: AccentTheme = AccentTheme.SKY,
     val fontSize: FontSizeOption = FontSizeOption.NORMAL,
+    val timeFormat: TimeFormatOption = TimeFormatOption.SYSTEM,
+    val launchFolder: LaunchFolder = LaunchFolder.PERSONAL,
+    val signatureEnabled: Boolean = false,
+    val signatureText: String = "",
+    val quickReplyPills: List<String> = DEFAULT_QUICK_REPLY_PILLS,
+    val notificationPrefs: NotificationPreferences = NotificationPreferences(),
     val autoCleanRules: AutoCleanRules = AutoCleanRules(),
     val silencePromotions: Boolean = true,
     val autoCreateReminders: Boolean = true,
@@ -41,10 +53,18 @@ data class AppSettings(
 
 class SettingsStore(private val context: Context) {
 
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val ACCENT_THEME = stringPreferencesKey("accent_theme")
         val FONT_SIZE = stringPreferencesKey("font_size")
+        val TIME_FORMAT = stringPreferencesKey("time_format")
+        val LAUNCH_FOLDER = stringPreferencesKey("launch_folder")
+        val SIGNATURE_ENABLED = booleanPreferencesKey("signature_enabled")
+        val SIGNATURE_TEXT = stringPreferencesKey("signature_text")
+        val QUICK_REPLY_PILLS = stringPreferencesKey("quick_reply_pills_json")
+        val NOTIFICATION_PREFS = stringPreferencesKey("notification_prefs_json")
         val PROMO_CLEAN_DAYS = intPreferencesKey("promo_clean_days")
         val OTP_CLEAN_DAYS = intPreferencesKey("otp_clean_days")
         val BLOCKED_CLEAN_DAYS = intPreferencesKey("blocked_clean_days")
@@ -62,6 +82,18 @@ class SettingsStore(private val context: Context) {
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
+        val legacySilencePromos = prefs[Keys.SILENCE_PROMOS] ?: true
+        val notifPrefs = prefs[Keys.NOTIFICATION_PREFS]?.let { raw ->
+            runCatching { json.decodeFromString<NotificationPreferences>(raw) }.getOrNull()
+        } ?: NotificationPreferences(notifyPromotions = !legacySilencePromos)
+
+        val quickPills = prefs[Keys.QUICK_REPLY_PILLS]?.let { raw ->
+            runCatching { json.decodeFromString<List<String>>(raw) }
+                .getOrNull()
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+        }?.takeIf { it.isNotEmpty() } ?: DEFAULT_QUICK_REPLY_PILLS
+
         AppSettings(
             themeMode = prefs[Keys.THEME_MODE]?.let {
                 runCatching { ThemeMode.valueOf(it) }.getOrDefault(ThemeMode.AMOLED)
@@ -72,12 +104,22 @@ class SettingsStore(private val context: Context) {
             fontSize = prefs[Keys.FONT_SIZE]?.let {
                 runCatching { FontSizeOption.valueOf(it) }.getOrDefault(FontSizeOption.NORMAL)
             } ?: FontSizeOption.NORMAL,
+            timeFormat = prefs[Keys.TIME_FORMAT]?.let {
+                runCatching { TimeFormatOption.valueOf(it) }.getOrDefault(TimeFormatOption.SYSTEM)
+            } ?: TimeFormatOption.SYSTEM,
+            launchFolder = prefs[Keys.LAUNCH_FOLDER]?.let {
+                runCatching { LaunchFolder.valueOf(it) }.getOrDefault(LaunchFolder.PERSONAL)
+            } ?: LaunchFolder.PERSONAL,
+            signatureEnabled = prefs[Keys.SIGNATURE_ENABLED] ?: false,
+            signatureText = prefs[Keys.SIGNATURE_TEXT].orEmpty(),
+            quickReplyPills = quickPills,
+            notificationPrefs = notifPrefs,
             autoCleanRules = AutoCleanRules(
                 promoDays = prefs[Keys.PROMO_CLEAN_DAYS] ?: 30,
                 otpDays = prefs[Keys.OTP_CLEAN_DAYS] ?: 3,
                 blockedDays = prefs[Keys.BLOCKED_CLEAN_DAYS] ?: 7
             ),
-            silencePromotions = prefs[Keys.SILENCE_PROMOS] ?: true,
+            silencePromotions = !notifPrefs.notifyPromotions,
             autoCreateReminders = prefs[Keys.AUTO_REMINDERS] ?: true,
             swapMenuBars = prefs[Keys.SWAP_MENU_BARS] ?: false,
             leftSwipeAction = prefs[Keys.LEFT_SWIPE]?.let {
@@ -110,6 +152,35 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setFontSize(size: FontSizeOption) {
         context.dataStore.edit { it[Keys.FONT_SIZE] = size.name }
+    }
+
+    suspend fun setTimeFormat(format: TimeFormatOption) {
+        context.dataStore.edit { it[Keys.TIME_FORMAT] = format.name }
+    }
+
+    suspend fun setLaunchFolder(folder: LaunchFolder) {
+        context.dataStore.edit { it[Keys.LAUNCH_FOLDER] = folder.name }
+    }
+
+    suspend fun setSignature(enabled: Boolean, text: String) {
+        context.dataStore.edit {
+            it[Keys.SIGNATURE_ENABLED] = enabled
+            it[Keys.SIGNATURE_TEXT] = text
+        }
+    }
+
+    suspend fun setQuickReplyPills(pills: List<String>) {
+        val cleaned = pills.map { it.trim() }.filter { it.isNotEmpty() }
+        context.dataStore.edit {
+            it[Keys.QUICK_REPLY_PILLS] = json.encodeToString(cleaned.ifEmpty { DEFAULT_QUICK_REPLY_PILLS })
+        }
+    }
+
+    suspend fun setNotificationPreferences(prefs: NotificationPreferences) {
+        context.dataStore.edit {
+            it[Keys.NOTIFICATION_PREFS] = json.encodeToString(prefs)
+            it[Keys.SILENCE_PROMOS] = !prefs.notifyPromotions
+        }
     }
 
     suspend fun setSwapMenuBars(swapped: Boolean) {
@@ -153,7 +224,8 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun setSilencePromotions(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.SILENCE_PROMOS] = enabled }
+        val current = getSnapshot().notificationPrefs
+        setNotificationPreferences(current.copy(notifyPromotions = !enabled))
     }
 
     suspend fun setAutoCreateReminders(enabled: Boolean) {

@@ -47,7 +47,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import android.text.format.DateFormat
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -56,10 +58,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.fortytwoquirks.prisms.domain.SmsCategory
+import com.fortytwoquirks.prisms.domain.TimeFormatOption
 import com.fortytwoquirks.prisms.notifications.NotificationHelper
 import com.fortytwoquirks.prisms.ui.AppTab
 import com.fortytwoquirks.prisms.ui.InboxFilter
 import com.fortytwoquirks.prisms.ui.MainViewModel
+import com.fortytwoquirks.prisms.ui.components.LocalUse24HourFormat
 import com.fortytwoquirks.prisms.ui.screens.InboxScreen
 import com.fortytwoquirks.prisms.ui.screens.RemindersScreen
 import com.fortytwoquirks.prisms.ui.screens.ScheduledScreen
@@ -137,10 +141,16 @@ class MainActivity : ComponentActivity() {
                 permissionsLauncher.launch(perms.toTypedArray())
             }
 
-            val exportLauncher = rememberLauncherForActivityResult(
+            val exportSettingsLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.CreateDocument("application/json")
             ) { uri ->
-                if (uri != null) viewModel.exportBackup(uri)
+                if (uri != null) viewModel.exportSettingsBackup(uri)
+            }
+
+            val exportMessagesLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.CreateDocument("application/json")
+            ) { uri ->
+                if (uri != null) viewModel.exportMessagesBackup(uri)
             }
 
             val importLauncher = rememberLauncherForActivityResult(
@@ -190,11 +200,18 @@ class MainActivity : ComponentActivity() {
                 viewModel.navigateBack()
             }
 
+            val use24Hour = when (settings.timeFormat) {
+                TimeFormatOption.HOUR_24 -> true
+                TimeFormatOption.HOUR_12 -> false
+                TimeFormatOption.SYSTEM -> DateFormat.is24HourFormat(this)
+            }
+
             PriSmsTheme(
                 themeMode = settings.themeMode,
                 accentTheme = settings.accentTheme,
                 fontSize = settings.fontSize
             ) {
+                CompositionLocalProvider(LocalUse24HourFormat provides use24Hour) {
                 Scaffold(
                     containerColor = MaterialTheme.colorScheme.background,
                     snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -335,6 +352,11 @@ class MainActivity : ComponentActivity() {
                                     onSelectTheme = { viewModel.setThemeMode(it) },
                                     onSelectAccent = { viewModel.setAccentTheme(it) },
                                     onSelectFontSize = { viewModel.setFontSize(it) },
+                                    onSelectTimeFormat = { viewModel.setTimeFormat(it) },
+                                    onSelectLaunchFolder = { viewModel.setLaunchFolder(it) },
+                                    onUpdateSignature = { enabled, text -> viewModel.setSignature(enabled, text) },
+                                    onUpdateQuickReplyPills = { viewModel.setQuickReplyPills(it) },
+                                    onUpdateNotificationPrefs = { viewModel.setNotificationPreferences(it) },
                                     onToggleSwapMenuBars = { viewModel.setSwapMenuBars(it) },
                                     onSelectLeftSwipe = { viewModel.setLeftSwipeAction(it) },
                                     onSelectRightSwipe = { viewModel.setRightSwipeAction(it) },
@@ -344,13 +366,16 @@ class MainActivity : ComponentActivity() {
                                     onUnarchiveThread = { viewModel.unarchiveThread(it) },
                                     onUpdateAutoClean = { viewModel.updateAutoCleanRules(it) },
                                     onRunCleanupNow = { viewModel.runCleanupNow() },
-                                    onToggleSilencePromos = { viewModel.setSilencePromotions(it) },
                                     onToggleAutoReminders = { viewModel.setAutoCreateReminders(it) },
                                     onBlockSender = { viewModel.blockSender(it) },
                                     onUnblockSender = { viewModel.unblockSender(it) },
-                                    onExportBackup = {
+                                    onExportSettingsBackup = {
                                         val stamp = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
-                                        exportLauncher.launch("prisms-backup-$stamp.json")
+                                        exportSettingsLauncher.launch("prisms-settings-$stamp.json")
+                                    },
+                                    onExportMessagesBackup = {
+                                        val stamp = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
+                                        exportMessagesLauncher.launch("prisms-messages-$stamp.json")
                                     },
                                     onImportBackup = {
                                         importLauncher.launch(arrayOf("application/json", "*/*"))
@@ -359,6 +384,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
+                }
                 }
             }
         }

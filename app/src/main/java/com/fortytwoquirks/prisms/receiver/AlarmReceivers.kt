@@ -24,6 +24,7 @@ class ScheduledSmsReceiver : BroadcastReceiver() {
                 val item = repo.db.scheduledSmsDao().getById(scheduledId) ?: return@launch
                 if (item.status != ScheduledSmsStatus.PENDING) return@launch
 
+                val settings = repo.settingsStore.getSnapshot()
                 val threadId = repo.provider.getOrCreateThreadId(item.recipientAddress)
                 val result = repo.sendOrSimulateReply(threadId, item.recipientAddress, item.body)
                 if (result.isSuccess) {
@@ -32,7 +33,8 @@ class ScheduledSmsReceiver : BroadcastReceiver() {
                         context = context,
                         recipient = item.recipientName.ifBlank { item.recipientAddress },
                         success = true,
-                        detail = item.body
+                        detail = item.body,
+                        enabled = settings.notificationPrefs.notifyScheduledStatus
                     )
                 } else {
                     val err = result.exceptionOrNull()?.message ?: "Failed to send SMS"
@@ -43,7 +45,8 @@ class ScheduledSmsReceiver : BroadcastReceiver() {
                         context = context,
                         recipient = item.recipientName.ifBlank { item.recipientAddress },
                         success = false,
-                        detail = err
+                        detail = err,
+                        enabled = settings.notificationPrefs.notifyScheduledStatus
                     )
                 }
             } finally {
@@ -62,9 +65,14 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val repo = SmsRepository(context)
+                val settings = repo.settingsStore.getSnapshot()
                 val reminder = repo.db.reminderDao().getById(reminderId) ?: return@launch
                 if (!reminder.isCompleted) {
-                    NotificationHelper.showReminderNotification(context, reminder)
+                    NotificationHelper.showReminderNotification(
+                        context = context,
+                        reminder = reminder,
+                        enabled = settings.notificationPrefs.notifyReminders
+                    )
                 }
             } finally {
                 pending.finish()

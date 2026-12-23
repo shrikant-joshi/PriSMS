@@ -69,9 +69,12 @@ import com.fortytwoquirks.prisms.data.local.SenderRuleEntity
 import com.fortytwoquirks.prisms.domain.AccentTheme
 import com.fortytwoquirks.prisms.domain.AutoCleanRules
 import com.fortytwoquirks.prisms.domain.FontSizeOption
+import com.fortytwoquirks.prisms.domain.LaunchFolder
+import com.fortytwoquirks.prisms.domain.NotificationPreferences
 import com.fortytwoquirks.prisms.domain.SmsThreadSummary
 import com.fortytwoquirks.prisms.domain.SwipeAction
 import com.fortytwoquirks.prisms.domain.ThemeMode
+import com.fortytwoquirks.prisms.domain.TimeFormatOption
 import com.fortytwoquirks.prisms.ui.components.formatFullDateTime
 import com.fortytwoquirks.prisms.ui.theme.AppPalette
 import com.fortytwoquirks.prisms.ui.theme.accentColorsFor
@@ -96,6 +99,11 @@ fun SettingsScreen(
     onSelectTheme: (ThemeMode) -> Unit,
     onSelectAccent: (AccentTheme) -> Unit,
     onSelectFontSize: (FontSizeOption) -> Unit,
+    onSelectTimeFormat: (TimeFormatOption) -> Unit,
+    onSelectLaunchFolder: (LaunchFolder) -> Unit,
+    onUpdateSignature: (Boolean, String) -> Unit,
+    onUpdateQuickReplyPills: (List<String>) -> Unit,
+    onUpdateNotificationPrefs: (NotificationPreferences) -> Unit,
     onToggleSwapMenuBars: (Boolean) -> Unit,
     onSelectLeftSwipe: (SwipeAction) -> Unit,
     onSelectRightSwipe: (SwipeAction) -> Unit,
@@ -105,11 +113,11 @@ fun SettingsScreen(
     onUnarchiveThread: (Long) -> Unit,
     onUpdateAutoClean: (AutoCleanRules) -> Unit,
     onRunCleanupNow: () -> Unit,
-    onToggleSilencePromos: (Boolean) -> Unit,
     onToggleAutoReminders: (Boolean) -> Unit,
     onBlockSender: (String) -> Unit,
     onUnblockSender: (SenderRuleEntity) -> Unit,
-    onExportBackup: () -> Unit,
+    onExportSettingsBackup: () -> Unit,
+    onExportMessagesBackup: () -> Unit,
     onImportBackup: () -> Unit
 ) {
     var expandedSection by remember { mutableStateOf<SettingsSection?>(null) }
@@ -225,6 +233,64 @@ fun SettingsScreen(
                             selected = settings.fontSize == option,
                             onClick = { onSelectFontSize(option) },
                             label = { Text(option.label, style = MaterialTheme.typography.labelMedium) }
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Text("Time Format", style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    TimeFormatOption.entries.forEach { option ->
+                        FilterChip(
+                            selected = settings.timeFormat == option,
+                            onClick = { onSelectTimeFormat(option) },
+                            label = { Text(option.label, style = MaterialTheme.typography.labelMedium) }
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Text("Default Folder on Launch", style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    LaunchFolder.entries.forEach { folder ->
+                        FilterChip(
+                            selected = settings.launchFolder == folder,
+                            onClick = { onSelectLaunchFolder(folder) },
+                            label = { Text(folder.label, style = MaterialTheme.typography.labelMedium) }
+                        )
+                    }
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                ToggleRow(
+                    title = "Append signature to sent SMS",
+                    subtitle = if (settings.signatureEnabled && settings.signatureText.isNotBlank())
+                        "Current: \"${settings.signatureText}\""
+                    else "Adds a short sign-off to replies & scheduled messages",
+                    checked = settings.signatureEnabled,
+                    onCheckedChange = { enabled -> onUpdateSignature(enabled, settings.signatureText) }
+                )
+                AnimatedVisibility(visible = settings.signatureEnabled) {
+                    var draftSig by remember(settings.signatureText) { mutableStateOf(settings.signatureText) }
+                    Column(modifier = Modifier.padding(top = 6.dp)) {
+                        OutlinedTextField(
+                            value = draftSig,
+                            onValueChange = {
+                                draftSig = it
+                                onUpdateSignature(settings.signatureEnabled, it)
+                            },
+                            label = { Text("Signature text") },
+                            placeholder = { Text("e.g. — Shrikant") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
@@ -374,11 +440,14 @@ fun SettingsScreen(
 
         // Accordion: Notifications & Smart Parsing
         item {
-            val notifSummary = buildString {
-                append(if (settings.silencePromotions) "Promos silenced" else "Promos audible")
-                append(" • ")
-                append(if (settings.autoCreateReminders) "Auto-reminders on" else "Auto-reminders off")
-            }
+            val np = settings.notificationPrefs
+            val enabledTypes = listOf(
+                np.notifyPersonal,
+                np.notifyOtp,
+                np.notifyTransactions,
+                np.notifyPromotions
+            ).count { it }
+            val notifSummary = "$enabledTypes/4 message types • ${if (settings.autoCreateReminders) "Auto-reminders on" else "Auto-reminders off"}"
             AccordionCard(
                 icon = Icons.Default.Notifications,
                 iconTint = AppPalette.Emerald,
@@ -387,12 +456,121 @@ fun SettingsScreen(
                 expanded = expandedSection == SettingsSection.NOTIFICATIONS,
                 onToggle = { toggle(SettingsSection.NOTIFICATIONS) }
             ) {
+                Text("Message Types", style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.height(4.dp))
                 ToggleRow(
-                    title = "Silence promotional notifications",
-                    subtitle = "Keep offers sorted quietly in the Promotions tab.",
-                    checked = settings.silencePromotions,
-                    onCheckedChange = onToggleSilencePromos
+                    title = "Personal messages",
+                    subtitle = "Alerts for contacts and individual chats.",
+                    checked = np.notifyPersonal,
+                    onCheckedChange = { onUpdateNotificationPrefs(np.copy(notifyPersonal = it)) }
                 )
+                ToggleRow(
+                    title = "OTP & verification codes",
+                    subtitle = "High-priority alerts for incoming codes.",
+                    checked = np.notifyOtp,
+                    onCheckedChange = { onUpdateNotificationPrefs(np.copy(notifyOtp = it)) }
+                )
+                ToggleRow(
+                    title = "Transactions & alerts",
+                    subtitle = "Bank alerts, bookings, and deliveries.",
+                    checked = np.notifyTransactions,
+                    onCheckedChange = { onUpdateNotificationPrefs(np.copy(notifyTransactions = it)) }
+                )
+                ToggleRow(
+                    title = "Promotional SMS",
+                    subtitle = "Off keeps offers silently sorted in Promotions.",
+                    checked = np.notifyPromotions,
+                    onCheckedChange = { onUpdateNotificationPrefs(np.copy(notifyPromotions = it)) }
+                )
+                ToggleRow(
+                    title = "Smart & custom reminders",
+                    subtitle = "Bill due dates, travel, and follow-ups.",
+                    checked = np.notifyReminders,
+                    onCheckedChange = { onUpdateNotificationPrefs(np.copy(notifyReminders = it)) }
+                )
+                ToggleRow(
+                    title = "Scheduled SMS status",
+                    subtitle = "Sent / failed alerts for scheduled messages.",
+                    checked = np.notifyScheduledStatus,
+                    onCheckedChange = { onUpdateNotificationPrefs(np.copy(notifyScheduledStatus = it)) }
+                )
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                Text("Notification Action Buttons", style = MaterialTheme.typography.labelLarge)
+                Text(
+                    "Android shows up to 3 buttons per notification, ordered by relevance.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(4.dp))
+                ToggleRow(
+                    title = "Copy OTP",
+                    subtitle = "One-tap clipboard copy on OTP alerts.",
+                    checked = np.actionCopyOtp,
+                    onCheckedChange = { onUpdateNotificationPrefs(np.copy(actionCopyOtp = it)) }
+                )
+                ToggleRow(
+                    title = "Delete OTP",
+                    subtitle = "Remove OTP message directly from notification.",
+                    checked = np.actionDeleteOtp,
+                    onCheckedChange = { onUpdateNotificationPrefs(np.copy(actionDeleteOtp = it)) }
+                )
+                ToggleRow(
+                    title = "Reply",
+                    subtitle = "Direct text reply from Personal notifications.",
+                    checked = np.actionReply,
+                    onCheckedChange = { onUpdateNotificationPrefs(np.copy(actionReply = it)) }
+                )
+                ToggleRow(
+                    title = "Quick-reply pill buttons",
+                    subtitle = "Show up to 3 one-tap reply chips under Reply.",
+                    checked = np.actionQuickReplyPills,
+                    onCheckedChange = { onUpdateNotificationPrefs(np.copy(actionQuickReplyPills = it)) }
+                )
+                AnimatedVisibility(visible = np.actionReply && np.actionQuickReplyPills) {
+                    var draftPills by remember(settings.quickReplyPills) {
+                        mutableStateOf(settings.quickReplyPills.joinToString(", "))
+                    }
+                    OutlinedTextField(
+                        value = draftPills,
+                        onValueChange = { raw ->
+                            draftPills = raw
+                            val parsed = raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                            if (parsed.isNotEmpty()) onUpdateQuickReplyPills(parsed)
+                        },
+                        label = { Text("Quick replies (comma-separated)") },
+                        placeholder = { Text("OK, Thanks!, On my way") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                    )
+                }
+                ToggleRow(
+                    title = "Mark Read",
+                    subtitle = "Dismiss unread count from the shade.",
+                    checked = np.actionMarkRead,
+                    onCheckedChange = { onUpdateNotificationPrefs(np.copy(actionMarkRead = it)) }
+                )
+                ToggleRow(
+                    title = "Call sender",
+                    subtitle = "Opens dialer for numeric Personal senders.",
+                    checked = np.actionCall,
+                    onCheckedChange = { onUpdateNotificationPrefs(np.copy(actionCall = it)) }
+                )
+                ToggleRow(
+                    title = "Remind +1h",
+                    subtitle = "Schedules a follow-up reminder 1 hour later.",
+                    checked = np.actionRemindLater,
+                    onCheckedChange = { onUpdateNotificationPrefs(np.copy(actionRemindLater = it)) }
+                )
+                ToggleRow(
+                    title = "Block sender",
+                    subtitle = "Shown on non-personal alerts.",
+                    checked = np.actionBlock,
+                    onCheckedChange = { onUpdateNotificationPrefs(np.copy(actionBlock = it)) }
+                )
+
                 HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
                 ToggleRow(
                     title = "Auto-detect smart reminders",
@@ -493,32 +671,56 @@ fun SettingsScreen(
             }
         }
 
-        // Accordion: Backup & Restore
+        // Accordion: Backup & Restore (split: Settings vs Optional SMS Messages)
         item {
             AccordionCard(
                 icon = Icons.Default.Cloud,
                 iconTint = AppPalette.Sky,
                 title = "Backup & Restore",
-                subtitle = "Last backup: ${formatFullDateTime(settings.lastBackupMillis)}",
+                subtitle = "Last settings backup: ${formatFullDateTime(settings.lastBackupMillis)}",
                 expanded = expandedSection == SettingsSection.BACKUP,
                 onToggle = { toggle(SettingsSection.BACKUP) }
             ) {
+                Text("Settings, Rules & Reminders", style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.height(2.dp))
                 Text(
-                    "Export or restore messages, stars, rules, blocked/archived threads, swipe prefs, theme, font size, and reminders as JSON.",
+                    "Fast, lightweight JSON containing theme, time format, signature, swipe & notification preferences, sender rules, blocked/archived threads, stars, reminders, and scheduled SMS.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onExportBackup, modifier = Modifier.weight(1f)) {
+                    Button(onClick = onExportSettingsBackup, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(5.dp))
-                        Text("Export JSON", style = MaterialTheme.typography.labelMedium)
+                        Text("Export Settings", style = MaterialTheme.typography.labelMedium)
                     }
                     OutlinedButton(onClick = onImportBackup, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(5.dp))
                         Text("Restore", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                Text("SMS Messages (Optional)", style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "Most Android phones already back up SMS via Google Backup. Use this only if you keep cloud backup off or want a portable local archive.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onExportMessagesBackup, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Export SMS", style = MaterialTheme.typography.labelMedium)
+                    }
+                    OutlinedButton(onClick = onImportBackup, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Import SMS", style = MaterialTheme.typography.labelMedium)
                     }
                 }
                 Spacer(Modifier.height(10.dp))
@@ -539,7 +741,7 @@ fun SettingsScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            "Note: Microsoft SMS Organizer stores backups in hidden appDataFolder, so only local JSON backups exported from PriSMS can be restored here.",
+                            "Older PriSMS backups (v1–v4) still restore cleanly with the Restore button.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

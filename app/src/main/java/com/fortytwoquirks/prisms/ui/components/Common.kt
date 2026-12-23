@@ -39,24 +39,38 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.absoluteValue
 
-fun formatRelativeTime(timestampMillis: Long): String {
+import androidx.compose.runtime.staticCompositionLocalOf
+
+val LocalUse24HourFormat = staticCompositionLocalOf { false }
+
+@Composable
+fun formatRelativeTime(timestampMillis: Long): String =
+    formatRelativeTime(timestampMillis, use24Hour = LocalUse24HourFormat.current)
+
+fun formatRelativeTime(timestampMillis: Long, use24Hour: Boolean): String {
     if (timestampMillis <= 0L) return ""
     val zone = ZoneId.systemDefault()
     val dt = Instant.ofEpochMilli(timestampMillis).atZone(zone)
     val today = LocalDate.now(zone)
     val msgDate = dt.toLocalDate()
+    val timePattern = if (use24Hour) "HH:mm" else "hh:mm a"
     return when {
-        msgDate == today -> dt.format(DateTimeFormatter.ofPattern("hh:mm a", Locale.getDefault()))
+        msgDate == today -> dt.format(DateTimeFormatter.ofPattern(timePattern, Locale.getDefault()))
         msgDate == today.minusDays(1) -> "Yesterday"
         msgDate.year == today.year -> dt.format(DateTimeFormatter.ofPattern("dd MMM", Locale.getDefault()))
         else -> dt.format(DateTimeFormatter.ofPattern("dd/MM/yy", Locale.getDefault()))
     }
 }
 
-fun formatFullDateTime(timestampMillis: Long): String {
+@Composable
+fun formatFullDateTime(timestampMillis: Long): String =
+    formatFullDateTime(timestampMillis, use24Hour = LocalUse24HourFormat.current)
+
+fun formatFullDateTime(timestampMillis: Long, use24Hour: Boolean): String {
     if (timestampMillis <= 0L) return "Never"
     val dt = Instant.ofEpochMilli(timestampMillis).atZone(ZoneId.systemDefault())
-    return dt.format(DateTimeFormatter.ofPattern("dd MMM yyyy, hh:mm a", Locale.getDefault()))
+    val pattern = if (use24Hour) "dd MMM yyyy, HH:mm" else "dd MMM yyyy, hh:mm a"
+    return dt.format(DateTimeFormatter.ofPattern(pattern, Locale.getDefault()))
 }
 
 fun categoryColor(category: SmsCategory): Color = when (category) {

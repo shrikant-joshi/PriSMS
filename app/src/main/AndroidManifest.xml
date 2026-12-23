@@ -111,6 +111,7 @@
                 <action android:name="com.fortytwoquirks.prisms.ACTION_MARK_READ" />
                 <action android:name="com.fortytwoquirks.prisms.ACTION_BLOCK_SENDER" />
                 <action android:name="com.fortytwoquirks.prisms.ACTION_QUICK_REPLY" />
+                <action android:name="com.fortytwoquirks.prisms.ACTION_REMIND_LATER" />
             </intent-filter>
         </receiver>
 

@@ -64,6 +64,52 @@ data class AutoCleanRules(
     val blockedDays: Int = 7
 )
 
+@Serializable
+enum class LaunchFolder(val label: String) {
+    LAST_RECEIVED("Last Received"),
+    PERSONAL("Personal"),
+    TRANSACTIONS("Transactions"),
+    PROMOTIONS("Promotions")
+}
+
+@Serializable
+enum class TimeFormatOption(val label: String) {
+    SYSTEM("System"),
+    HOUR_12("12-hour"),
+    HOUR_24("24-hour")
+}
+
+@Serializable
+data class NotificationPreferences(
+    // Message type toggles
+    val notifyPersonal: Boolean = true,
+    val notifyOtp: Boolean = true,
+    val notifyTransactions: Boolean = true,
+    val notifyPromotions: Boolean = false,
+    val notifyReminders: Boolean = true,
+    val notifyScheduledStatus: Boolean = true,
+    // Action button toggles inside notifications
+    val actionCopyOtp: Boolean = true,
+    val actionDeleteOtp: Boolean = true,
+    val actionReply: Boolean = true,
+    val actionQuickReplyPills: Boolean = true,
+    val actionMarkRead: Boolean = true,
+    val actionBlock: Boolean = true,
+    val actionCall: Boolean = true,
+    val actionRemindLater: Boolean = true
+)
+
+val DEFAULT_QUICK_REPLY_PILLS = listOf("OK", "Thanks!", "Call you later", "On my way")
+
+object SignatureFormatter {
+    fun appendIfEnabled(body: String, enabled: Boolean, signature: String): String {
+        val trimmedBody = body.trim()
+        val trimmedSig = signature.trim()
+        if (!enabled || trimmedSig.isEmpty() || trimmedBody.isEmpty()) return trimmedBody
+        return if (trimmedBody.endsWith(trimmedSig)) trimmedBody else "$trimmedBody\n$trimmedSig"
+    }
+}
+
 data class SmsMessageModel(
     val id: Long,
     val threadId: Long,

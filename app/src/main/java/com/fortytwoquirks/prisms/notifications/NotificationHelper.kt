@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -15,6 +16,8 @@ import androidx.core.content.ContextCompat
 import com.fortytwoquirks.prisms.MainActivity
 import com.fortytwoquirks.prisms.R
 import com.fortytwoquirks.prisms.data.local.ReminderEntity
+import com.fortytwoquirks.prisms.domain.DEFAULT_QUICK_REPLY_PILLS
+import com.fortytwoquirks.prisms.domain.NotificationPreferences
 import com.fortytwoquirks.prisms.domain.SmsCategory
 
 object NotificationHelper {
@@ -31,11 +34,14 @@ object NotificationHelper {
     const val ACTION_MARK_READ = "com.fortytwoquirks.prisms.ACTION_MARK_READ"
     const val ACTION_BLOCK_SENDER = "com.fortytwoquirks.prisms.ACTION_BLOCK_SENDER"
     const val ACTION_QUICK_REPLY = "com.fortytwoquirks.prisms.ACTION_QUICK_REPLY"
+    const val ACTION_REMIND_LATER = "com.fortytwoquirks.prisms.ACTION_REMIND_LATER"
 
     const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
     const val EXTRA_SMS_ID = "extra_sms_id"
     const val EXTRA_THREAD_ID = "extra_thread_id"
     const val EXTRA_ADDRESS = "extra_address"
+    const val EXTRA_DISPLAY_NAME = "extra_display_name"
+    const val EXTRA_BODY = "extra_body"
     const val EXTRA_OTP_CODE = "extra_otp_code"
     const val KEY_QUICK_REPLY = "key_quick_reply"
 
@@ -102,6 +108,11 @@ object NotificationHelper {
         }
     }
 
+    private fun isDialablePhoneNumber(address: String): Boolean {
+        val digits = address.filter { it.isDigit() }
+        return digits.length >= 7 && address.all { it.isDigit() || it == '+' || it == '-' || it == ' ' || it == '(' || it == ')' }
+    }
+
     fun showIncomingSmsNotification(
         context: Context,
         smsId: Long,
@@ -111,11 +122,23 @@ object NotificationHelper {
         body: String,
         category: SmsCategory,
         otpCode: String?,
-        silencePromotions: Boolean
+        prefs: NotificationPreferences = NotificationPreferences(),
+        quickReplyPills: List<String> = DEFAULT_QUICK_REPLY_PILLS
     ) {
         if (!canPostNotifications(context)) return
         if (category == SmsCategory.BLOCKED) return
-        if (category == SmsCategory.PROMOTIONS && silencePromotions) return
+
+        val isOtp = !otpCode.isNullOrBlank()
+        // Check per-message-type toggles
+        if (isOtp && !prefs.notifyOtp) return
+        if (!isOtp) {
+            when (category) {
+                SmsCategory.PERSONAL -> if (!prefs.notifyPersonal) return
+                SmsCategory.TRANSACTIONS -> if (!prefs.notifyTransactions) return
+                SmsCategory.PROMOTIONS -> if (!prefs.notifyPromotions) return
+                SmsCategory.BLOCKED -> return
+            }
+        }
 
         createChannels(context)
         val notificationId = ((smsId xor (threadId shl 8)).toInt() and 0x7FFFFFFF).coerceAtLeast(100)
@@ -132,7 +155,6 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val isOtp = !otpCode.isNullOrBlank()
         val channelId = when {
             isOtp -> CHANNEL_OTP
             category == SmsCategory.PERSONAL -> CHANNEL_PERSONAL
@@ -147,43 +169,105 @@ object NotificationHelper {
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
 
+        var actionsAdded = 0
+        val maxActions = 3
+
+        fun addMarkReadAction() {
+            if (!prefs.actionMarkRead || actionsAdded >= maxActions) return
+            val markReadIntent = Intent(context, com.fortytwoquirks.prisms.receiver.NotificationActionReceiver::class.java).apply {
+                action = ACTION_MARK_READ
+                putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+                putExtra(EXTRA_SMS_ID, smsId)
+                putExtra(EXTRA_THREAD_ID, threadId)
+            }
+            val markReadPending = PendingIntent.getBroadcast(
+                context,
+                notificationId + 4,
+                markReadIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(0, "Mark Read", markReadPending)
+            actionsAdded++
+        }
+
+        fun addRemindLaterAction() {
+            if (!prefs.actionRemindLater || actionsAdded >= maxActions) return
+            val remindIntent = Intent(context, com.fortytwoquirks.prisms.receiver.NotificationActionReceiver::class.java).apply {
+                action = ACTION_REMIND_LATER
+                putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+                putExtra(EXTRA_SMS_ID, smsId)
+                putExtra(EXTRA_THREAD_ID, threadId)
+                putExtra(EXTRA_ADDRESS, address)
+                putExtra(EXTRA_DISPLAY_NAME, displayName)
+                putExtra(EXTRA_BODY, body)
+            }
+            val remindPending = PendingIntent.getBroadcast(
+                context,
+                notificationId + 6,
+                remindIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(0, "Remind +1h", remindPending)
+            actionsAdded++
+        }
+
+        fun addCallAction() {
+            if (!prefs.actionCall || actionsAdded >= maxActions || !isDialablePhoneNumber(address)) return
+            val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$address")).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            val dialPending = PendingIntent.getActivity(
+                context,
+                notificationId + 7,
+                dialIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(0, "Call", dialPending)
+            actionsAdded++
+        }
+
         if (isOtp) {
             builder
                 .setContentTitle("OTP: $otpCode • $displayName")
                 .setContentText(body)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
 
-            // Copy OTP button
-            val copyIntent = Intent(context, com.fortytwoquirks.prisms.receiver.NotificationActionReceiver::class.java).apply {
-                action = ACTION_COPY_OTP
-                putExtra(EXTRA_NOTIFICATION_ID, notificationId)
-                putExtra(EXTRA_OTP_CODE, otpCode)
-                putExtra(EXTRA_SMS_ID, smsId)
-                putExtra(EXTRA_THREAD_ID, threadId)
+            if (prefs.actionCopyOtp && actionsAdded < maxActions) {
+                val copyIntent = Intent(context, com.fortytwoquirks.prisms.receiver.NotificationActionReceiver::class.java).apply {
+                    action = ACTION_COPY_OTP
+                    putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+                    putExtra(EXTRA_OTP_CODE, otpCode)
+                    putExtra(EXTRA_SMS_ID, smsId)
+                    putExtra(EXTRA_THREAD_ID, threadId)
+                }
+                val copyPending = PendingIntent.getBroadcast(
+                    context,
+                    notificationId + 1,
+                    copyIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                builder.addAction(0, "Copy $otpCode", copyPending)
+                actionsAdded++
             }
-            val copyPending = PendingIntent.getBroadcast(
-                context,
-                notificationId + 1,
-                copyIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
 
-            // Delete SMS button
-            val deleteIntent = Intent(context, com.fortytwoquirks.prisms.receiver.NotificationActionReceiver::class.java).apply {
-                action = ACTION_DELETE_SMS
-                putExtra(EXTRA_NOTIFICATION_ID, notificationId)
-                putExtra(EXTRA_SMS_ID, smsId)
-                putExtra(EXTRA_THREAD_ID, threadId)
+            if (prefs.actionDeleteOtp && actionsAdded < maxActions) {
+                val deleteIntent = Intent(context, com.fortytwoquirks.prisms.receiver.NotificationActionReceiver::class.java).apply {
+                    action = ACTION_DELETE_SMS
+                    putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+                    putExtra(EXTRA_SMS_ID, smsId)
+                    putExtra(EXTRA_THREAD_ID, threadId)
+                }
+                val deletePending = PendingIntent.getBroadcast(
+                    context,
+                    notificationId + 2,
+                    deleteIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                builder.addAction(0, "Delete", deletePending)
+                actionsAdded++
             }
-            val deletePending = PendingIntent.getBroadcast(
-                context,
-                notificationId + 2,
-                deleteIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
 
-            builder.addAction(0, "Copy $otpCode", copyPending)
-            builder.addAction(0, "Delete", deletePending)
+            addMarkReadAction()
         } else {
             builder
                 .setContentTitle(displayName)
@@ -193,11 +277,20 @@ object NotificationHelper {
                     else NotificationCompat.PRIORITY_DEFAULT
                 )
 
-            // Quick Reply action (RemoteInput) for Personal / direct senders
-            if (category == SmsCategory.PERSONAL) {
-                val remoteInput = RemoteInput.Builder(KEY_QUICK_REPLY)
+            // Quick Reply action (RemoteInput + pill choices) for Personal / direct senders
+            if (category == SmsCategory.PERSONAL && prefs.actionReply && actionsAdded < maxActions) {
+                val remoteInputBuilder = RemoteInput.Builder(KEY_QUICK_REPLY)
                     .setLabel("Reply to $displayName...")
-                    .build()
+                if (prefs.actionQuickReplyPills) {
+                    val choices = quickReplyPills
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                        .take(3)
+                        .toTypedArray<CharSequence>()
+                    if (choices.isNotEmpty()) {
+                        remoteInputBuilder.setChoices(choices)
+                    }
+                }
                 val replyIntent = Intent(context, com.fortytwoquirks.prisms.receiver.NotificationActionReceiver::class.java).apply {
                     action = ACTION_QUICK_REPLY
                     putExtra(EXTRA_NOTIFICATION_ID, notificationId)
@@ -213,40 +306,34 @@ object NotificationHelper {
                     replyFlags
                 )
                 val replyAction = NotificationCompat.Action.Builder(0, "Reply", replyPending)
-                    .addRemoteInput(remoteInput)
+                    .addRemoteInput(remoteInputBuilder.build())
                     .build()
                 builder.addAction(replyAction)
+                actionsAdded++
             }
 
-            // Mark Read button
-            val markReadIntent = Intent(context, com.fortytwoquirks.prisms.receiver.NotificationActionReceiver::class.java).apply {
-                action = ACTION_MARK_READ
-                putExtra(EXTRA_NOTIFICATION_ID, notificationId)
-                putExtra(EXTRA_SMS_ID, smsId)
-                putExtra(EXTRA_THREAD_ID, threadId)
-            }
-            val markReadPending = PendingIntent.getBroadcast(
-                context,
-                notificationId + 4,
-                markReadIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            builder.addAction(0, "Mark Read", markReadPending)
+            addMarkReadAction()
 
-            // Block Sender button for non-personal / spam-like messages
-            if (category != SmsCategory.PERSONAL) {
-                val blockIntent = Intent(context, com.fortytwoquirks.prisms.receiver.NotificationActionReceiver::class.java).apply {
-                    action = ACTION_BLOCK_SENDER
-                    putExtra(EXTRA_NOTIFICATION_ID, notificationId)
-                    putExtra(EXTRA_ADDRESS, address)
+            if (category == SmsCategory.PERSONAL) {
+                addCallAction()
+                addRemindLaterAction()
+            } else {
+                addRemindLaterAction()
+                if (prefs.actionBlock && actionsAdded < maxActions) {
+                    val blockIntent = Intent(context, com.fortytwoquirks.prisms.receiver.NotificationActionReceiver::class.java).apply {
+                        action = ACTION_BLOCK_SENDER
+                        putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+                        putExtra(EXTRA_ADDRESS, address)
+                    }
+                    val blockPending = PendingIntent.getBroadcast(
+                        context,
+                        notificationId + 5,
+                        blockIntent,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                    builder.addAction(0, "Block", blockPending)
+                    actionsAdded++
                 }
-                val blockPending = PendingIntent.getBroadcast(
-                    context,
-                    notificationId + 5,
-                    blockIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-                builder.addAction(0, "Block", blockPending)
             }
         }
 
@@ -255,8 +342,12 @@ object NotificationHelper {
         }
     }
 
-    fun showReminderNotification(context: Context, reminder: ReminderEntity) {
-        if (!canPostNotifications(context)) return
+    fun showReminderNotification(
+        context: Context,
+        reminder: ReminderEntity,
+        enabled: Boolean = true
+    ) {
+        if (!enabled || !canPostNotifications(context)) return
         createChannels(context)
         val notificationId = (50000 + reminder.id).toInt()
         val openIntent = Intent(context, MainActivity::class.java).apply {
@@ -283,8 +374,14 @@ object NotificationHelper {
         }
     }
 
-    fun showScheduledStatusNotification(context: Context, recipient: String, success: Boolean, detail: String) {
-        if (!canPostNotifications(context)) return
+    fun showScheduledStatusNotification(
+        context: Context,
+        recipient: String,
+        success: Boolean,
+        detail: String,
+        enabled: Boolean = true
+    ) {
+        if (!enabled || !canPostNotifications(context)) return
         createChannels(context)
         val notificationId = (60000 + (System.currentTimeMillis() % 10000)).toInt()
         val notification = NotificationCompat.Builder(context, CHANNEL_SCHEDULED)

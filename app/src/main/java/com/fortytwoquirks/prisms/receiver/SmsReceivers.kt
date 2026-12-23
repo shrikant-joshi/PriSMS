@@ -135,7 +135,8 @@ private suspend fun handleIncomingSms(
         body = body,
         category = classification.category,
         otpCode = classification.otpCode,
-        silencePromotions = settings.silencePromotions
+        prefs = settings.notificationPrefs,
+        quickReplyPills = settings.quickReplyPills
     )
     repo.triggerRefresh()
 }

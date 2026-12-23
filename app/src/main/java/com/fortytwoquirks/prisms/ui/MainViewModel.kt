@@ -15,12 +15,16 @@ import com.fortytwoquirks.prisms.data.local.SenderRuleEntity
 import com.fortytwoquirks.prisms.domain.AccentTheme
 import com.fortytwoquirks.prisms.domain.AutoCleanRules
 import com.fortytwoquirks.prisms.domain.FontSizeOption
+import com.fortytwoquirks.prisms.domain.LaunchFolder
+import com.fortytwoquirks.prisms.domain.NotificationPreferences
 import com.fortytwoquirks.prisms.domain.ReminderType
+import com.fortytwoquirks.prisms.domain.SignatureFormatter
 import com.fortytwoquirks.prisms.domain.SmsCategory
 import com.fortytwoquirks.prisms.domain.SmsMessageModel
 import com.fortytwoquirks.prisms.domain.SmsThreadSummary
 import com.fortytwoquirks.prisms.domain.SwipeAction
 import com.fortytwoquirks.prisms.domain.ThemeMode
+import com.fortytwoquirks.prisms.domain.TimeFormatOption
 import com.fortytwoquirks.prisms.worker.AlarmScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -122,11 +126,37 @@ class MainViewModel(
     private val _feedbackEvents = MutableSharedFlow<UiFeedback>(extraBufferCapacity = 8)
     val feedbackEvents: SharedFlow<UiFeedback> = _feedbackEvents.asSharedFlow()
 
+    private var launchFolderApplied = false
+
     init {
         viewModelScope.launch {
             repository.purgeDemoDataIfLivePermissionGranted()
             repository.loadDemoMessagesIfEmpty()
+            applyLaunchFolderOnce()
         }
+    }
+
+    private suspend fun applyLaunchFolderOnce() {
+        if (launchFolderApplied) return
+        launchFolderApplied = true
+        val snapshot = repository.settingsStore.getSnapshot()
+        val target = when (snapshot.launchFolder) {
+            LaunchFolder.PERSONAL -> InboxFilter.PERSONAL
+            LaunchFolder.TRANSACTIONS -> InboxFilter.TRANSACTIONS
+            LaunchFolder.PROMOTIONS -> InboxFilter.PROMOTIONS
+            LaunchFolder.LAST_RECEIVED -> {
+                val latestCategory = threads.value
+                    .filter { it.category != SmsCategory.BLOCKED && it.threadId !in snapshot.archivedThreadIds }
+                    .maxByOrNull { it.latestTimestamp }
+                    ?.category
+                when (latestCategory) {
+                    SmsCategory.TRANSACTIONS -> InboxFilter.TRANSACTIONS
+                    SmsCategory.PROMOTIONS -> InboxFilter.PROMOTIONS
+                    else -> InboxFilter.PERSONAL
+                }
+            }
+        }
+        _inboxFilter.value = target
     }
 
     override fun onCleared() {
@@ -388,7 +418,9 @@ class MainViewModel(
         val trimmed = body.trim()
         if (trimmed.isEmpty() || address.isBlank()) return
         viewModelScope.launch {
-            val result = repository.sendOrSimulateReply(threadId, address, trimmed)
+            val s = repository.settingsStore.getSnapshot()
+            val finalBody = SignatureFormatter.appendIfEnabled(trimmed, s.signatureEnabled, s.signatureText)
+            val result = repository.sendOrSimulateReply(threadId, address, finalBody)
             if (result.isSuccess) {
                 emit(if (_hasSmsPermission.value) "Message sent" else "Saved to demo thread (grant SMS permission to send live)")
             } else {
@@ -400,7 +432,9 @@ class MainViewModel(
     fun scheduleSms(address: String, name: String, body: String, scheduledAtMillis: Long) {
         if (address.isBlank() || body.isBlank()) return
         viewModelScope.launch {
-            val saved = repository.addScheduledSms(address, name, body, scheduledAtMillis)
+            val s = repository.settingsStore.getSnapshot()
+            val finalBody = SignatureFormatter.appendIfEnabled(body, s.signatureEnabled, s.signatureText)
+            val saved = repository.addScheduledSms(address, name, finalBody, scheduledAtMillis)
             AlarmScheduler.scheduleSms(appContext, saved)
             emit("Scheduled message for $address")
         }
@@ -513,6 +547,26 @@ class MainViewModel(
         viewModelScope.launch { repository.settingsStore.setFontSize(size) }
     }
 
+    fun setTimeFormat(format: TimeFormatOption) {
+        viewModelScope.launch { repository.settingsStore.setTimeFormat(format) }
+    }
+
+    fun setLaunchFolder(folder: LaunchFolder) {
+        viewModelScope.launch { repository.settingsStore.setLaunchFolder(folder) }
+    }
+
+    fun setSignature(enabled: Boolean, text: String) {
+        viewModelScope.launch { repository.settingsStore.setSignature(enabled, text) }
+    }
+
+    fun setQuickReplyPills(pills: List<String>) {
+        viewModelScope.launch { repository.settingsStore.setQuickReplyPills(pills) }
+    }
+
+    fun setNotificationPreferences(prefs: NotificationPreferences) {
+        viewModelScope.launch { repository.settingsStore.setNotificationPreferences(prefs) }
+    }
+
     fun setSwapMenuBars(swapped: Boolean) {
         viewModelScope.launch { repository.settingsStore.setSwapMenuBars(swapped) }
     }
@@ -555,11 +609,22 @@ class MainViewModel(
         }
     }
 
-    fun exportBackup(uri: Uri) {
+    fun exportSettingsBackup(uri: Uri) {
         viewModelScope.launch {
-            val res = backupManager.exportToUri(uri, includeMessages = true)
+            val res = backupManager.exportToUri(uri, includeMessages = false)
             res.onSuccess { summary ->
-                emit("Exported ${summary.messageCount} SMS, ${summary.reminderCount} reminders, ${summary.ruleCount} rules")
+                emit("Settings exported (${summary.reminderCount} reminders, ${summary.ruleCount} rules)")
+            }.onFailure { err ->
+                emit("Export failed: ${err.message}")
+            }
+        }
+    }
+
+    fun exportMessagesBackup(uri: Uri) {
+        viewModelScope.launch {
+            val res = backupManager.exportMessagesOnlyToUri(uri)
+            res.onSuccess { summary ->
+                emit("Exported ${summary.messageCount} SMS messages")
             }.onFailure { err ->
                 emit("Export failed: ${err.message}")
             }
@@ -570,7 +635,12 @@ class MainViewModel(
         viewModelScope.launch {
             val res = backupManager.importFromUri(uri)
             res.onSuccess { summary ->
-                emit("Restored ${summary.reminderCount} reminders, ${summary.ruleCount} rules, ${summary.messageCount} SMS")
+                val msg = when (summary.backupType) {
+                    "messages" -> "Restored ${summary.messageCount} SMS messages"
+                    "settings" -> "Restored settings (${summary.reminderCount} reminders, ${summary.ruleCount} rules)"
+                    else -> "Restored ${summary.reminderCount} reminders, ${summary.ruleCount} rules, ${summary.messageCount} SMS"
+                }
+                emit(msg)
             }.onFailure { err ->
                 emit("Restore failed: ${err.message}")
             }

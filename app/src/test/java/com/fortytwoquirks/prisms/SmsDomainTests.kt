@@ -178,4 +178,14 @@ class SmsDomainTests {
         assertEquals("PN", AvatarLabelHelper.compute("Dr. Priya Nair"))
         assertEquals("?", AvatarLabelHelper.compute(""))
     }
+
+    @Test
+    fun signatureFormatter_appendsOnlyWhenEnabledAndAvoidsDuplicates() {
+        val sig = com.fortytwoquirks.prisms.domain.SignatureFormatter
+        assertEquals("Hello", sig.appendIfEnabled("Hello", enabled = false, signature = "— Shrikant"))
+        assertEquals("Hello", sig.appendIfEnabled("Hello", enabled = true, signature = "   "))
+        assertEquals("Hello\n— Shrikant", sig.appendIfEnabled("Hello", enabled = true, signature = "— Shrikant"))
+        assertEquals("Hello\n— Shrikant", sig.appendIfEnabled("Hello\n— Shrikant", enabled = true, signature = "— Shrikant"))
+        assertEquals("", sig.appendIfEnabled("   ", enabled = true, signature = "— Shrikant"))
+    }
 }
