@@ -7,22 +7,23 @@ plugins {
 }
 
 android {
-    namespace = "com.smsrevival.app"
-    compileSdk = 35
+    namespace = "com.fortytwoquirks.prisms"
+    compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.smsrevival.app"
+        applicationId = "com.fortytwoquirks.prisms"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 6
-        versionName = "0.1.5"
+        targetSdk = 36
+        versionCode = 7
+        versionName = "0.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

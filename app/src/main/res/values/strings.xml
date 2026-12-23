@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">SMS Revival</string>
+    <string name="app_name">PriSMS</string>
     <string name="channel_personal">Personal Messages</string>
     <string name="channel_otp">OTP &amp; Verification Codes</string>
     <string name="channel_transactions">Transactions &amp; Alerts</string>

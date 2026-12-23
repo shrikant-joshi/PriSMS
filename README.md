@@ -1,4 +1,4 @@
-# SMS Revival
+# PriSMS
 
 An offline-first, privacy-focused Android SMS app built with **Kotlin + Jetpack Compose + Material 3**.
 
