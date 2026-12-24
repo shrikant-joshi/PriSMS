@@ -1,6 +1,8 @@
 package com.fortytwoquirks.prisms.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,6 +27,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.filled.Add
@@ -64,6 +67,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -73,6 +77,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -147,18 +152,32 @@ fun InboxScreen(
         pageCount = { InboxFilter.entries.size }
     )
 
+    val pageScrollSpec = remember {
+        spring<Float>(
+            dampingRatio = 0.88f,
+            stiffness = Spring.StiffnessMediumLow
+        )
+    }
+    val currentActiveFilter by rememberUpdatedState(activeFilter)
+    val currentOnSelectFilter by rememberUpdatedState(onSelectFilter)
+
     LaunchedEffect(activeFilter) {
-        if (pagerState.currentPage != activeFilter.ordinal) {
-            pagerState.animateScrollToPage(activeFilter.ordinal)
+        if (pagerState.settledPage != activeFilter.ordinal || pagerState.targetPage != activeFilter.ordinal) {
+            pagerState.animateScrollToPage(
+                page = activeFilter.ordinal,
+                animationSpec = pageScrollSpec
+            )
         }
     }
 
     LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.currentPage }
+        snapshotFlow { pagerState.settledPage }
             .distinctUntilChanged()
             .collect { page ->
                 val target = InboxFilter.entries[page]
-                if (target != activeFilter) onSelectFilter(target)
+                if (target != currentActiveFilter) {
+                    currentOnSelectFilter(target)
+                }
             }
     }
 
@@ -257,17 +276,25 @@ fun InboxScreen(
                             modifier = Modifier.weight(1f)
                         )
                         IconButton(onClick = {
+                            val pageFilter = InboxFilter.entries[pagerState.currentPage]
+                            val q = searchQuery.trim().lowercase()
                             val currentPageIds = visibleThreads.filter { t ->
-                                when (activeFilter) {
+                                val categoryMatch = when (pageFilter) {
                                     InboxFilter.PERSONAL -> t.category == SmsCategory.PERSONAL
                                     InboxFilter.TRANSACTIONS -> t.category == SmsCategory.TRANSACTIONS
                                     InboxFilter.PROMOTIONS -> t.category == SmsCategory.PROMOTIONS
                                     InboxFilter.STARRED -> t.isStarred
                                     InboxFilter.ALL -> true
                                 }
+                                val unreadMatch = !unreadOnly || t.unreadCount > 0
+                                val queryMatch = q.isEmpty() ||
+                                    t.displayName.lowercase().contains(q) ||
+                                    t.address.lowercase().contains(q) ||
+                                    t.latestBody.lowercase().contains(q)
+                                categoryMatch && unreadMatch && queryMatch
                             }.map { it.threadId }.toSet()
-                            selectedThreadIds = if (selectedThreadIds.size >= currentPageIds.size && currentPageIds.isNotEmpty()) {
-                                emptySet()
+                            selectedThreadIds = if (currentPageIds.isNotEmpty() && currentPageIds.all { it in selectedThreadIds }) {
+                                selectedThreadIds - currentPageIds
                             } else {
                                 currentPageIds
                             }
@@ -368,7 +395,7 @@ fun InboxScreen(
             Box(modifier = Modifier.fillMaxSize()) {
                 HorizontalPager(
                     state = pagerState,
-                    userScrollEnabled = pagerSwipeEnabled,
+                    userScrollEnabled = pagerSwipeEnabled && !selectionMode,
                     modifier = Modifier.fillMaxSize()
                 ) { pageIndex ->
                     val pageFilter = InboxFilter.entries[pageIndex]
@@ -509,9 +536,10 @@ fun InboxScreen(
 
                 // Edge hotspot strips: swipe inward from either edge to switch tabs,
                 // while swiping anywhere inside the list acts on the message underneath.
-                if (!pagerSwipeEnabled && edgeTabSwipeEnabled && edgeStripWidthDp > 0) {
+                if (!pagerSwipeEnabled && edgeTabSwipeEnabled && edgeStripWidthDp > 0 && !selectionMode) {
                     val stripWidth = edgeStripWidthDp.dp
-                    val triggerThresholdPx = 42f
+                    val density = LocalDensity.current
+                    val triggerThresholdPx = with(density) { 24.dp.toPx() }
                     var leftEdgeDragging by remember { mutableStateOf(false) }
                     var rightEdgeDragging by remember { mutableStateOf(false) }
 
@@ -521,7 +549,7 @@ fun InboxScreen(
                             .align(Alignment.CenterStart)
                             .fillMaxHeight()
                             .width(stripWidth)
-                            .pointerInput(pagerState.currentPage) {
+                            .pointerInput(triggerThresholdPx) {
                                 var totalDrag = 0f
                                 var triggered = false
                                 detectHorizontalDragGestures(
@@ -535,23 +563,37 @@ fun InboxScreen(
                                     onHorizontalDrag = { change, dragAmount ->
                                         change.consume()
                                         totalDrag += dragAmount
-                                        if (!triggered && totalDrag > triggerThresholdPx && pagerState.currentPage > 0) {
+                                        val page = pagerState.targetPage
+                                        if (!triggered && totalDrag > triggerThresholdPx && page > 0) {
                                             triggered = true
-                                            coroutineScope.launch {
-                                                pagerState.animateScrollToPage(pagerState.currentPage - 1)
+                                            val nextFilter = InboxFilter.entries[page - 1]
+                                            if (currentActiveFilter != nextFilter) {
+                                                currentOnSelectFilter(nextFilter)
+                                            } else {
+                                                coroutineScope.launch {
+                                                    pagerState.animateScrollToPage(page - 1, animationSpec = pageScrollSpec)
+                                                }
                                             }
                                         }
                                     }
                                 )
                             }
                     ) {
+                        // Exclude thumb zone (~190dp) from Android edge back gesture so swipes don't randomly drop
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .fillMaxWidth()
+                                .height(190.dp)
+                                .systemGestureExclusion()
+                        )
                         if (leftEdgeDragging) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.CenterStart)
                                     .width(3.dp)
                                     .fillMaxHeight(0.35f)
-                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.7f))
                             )
                         }
                     }
@@ -562,7 +604,7 @@ fun InboxScreen(
                             .align(Alignment.CenterEnd)
                             .fillMaxHeight()
                             .width(stripWidth)
-                            .pointerInput(pagerState.currentPage) {
+                            .pointerInput(triggerThresholdPx) {
                                 var totalDrag = 0f
                                 var triggered = false
                                 detectHorizontalDragGestures(
@@ -576,23 +618,36 @@ fun InboxScreen(
                                     onHorizontalDrag = { change, dragAmount ->
                                         change.consume()
                                         totalDrag += dragAmount
-                                        if (!triggered && totalDrag < -triggerThresholdPx && pagerState.currentPage < InboxFilter.entries.lastIndex) {
+                                        val page = pagerState.targetPage
+                                        if (!triggered && totalDrag < -triggerThresholdPx && page < InboxFilter.entries.lastIndex) {
                                             triggered = true
-                                            coroutineScope.launch {
-                                                pagerState.animateScrollToPage(pagerState.currentPage + 1)
+                                            val nextFilter = InboxFilter.entries[page + 1]
+                                            if (currentActiveFilter != nextFilter) {
+                                                currentOnSelectFilter(nextFilter)
+                                            } else {
+                                                coroutineScope.launch {
+                                                    pagerState.animateScrollToPage(page + 1, animationSpec = pageScrollSpec)
+                                                }
                                             }
                                         }
                                     }
                                 )
                             }
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .fillMaxWidth()
+                                .height(190.dp)
+                                .systemGestureExclusion()
+                        )
                         if (rightEdgeDragging) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.CenterEnd)
                                     .width(3.dp)
                                     .fillMaxHeight(0.35f)
-                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.7f))
                             )
                         }
                     }

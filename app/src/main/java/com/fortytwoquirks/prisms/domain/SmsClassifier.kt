@@ -7,6 +7,26 @@ object SmsClassifier {
     private val shortAlphaHeaderRegex = Regex("^[A-Za-z0-9]{3,11}$")
     private val phoneNumberRegex = Regex("^\\+?[0-9\\s-]{7,15}$")
 
+    /**
+     * Returns true only for real dialable/replyable phone numbers (7-15 digits, no letters).
+     * Excludes Indian DLT headers (e.g. AD-HDFCBK-S, VM-AMAZON-P), alphanumeric sender IDs,
+     * short codes (e.g. 56161, 1909), and 140-series telemarketing prefixes.
+     */
+    fun isPhoneNumberSender(address: String): Boolean {
+        val trimmed = address.trim()
+        if (trimmed.isEmpty()) return false
+        if (dltHeaderRegex.matches(trimmed)) return false
+        if (!trimmed.all { it.isDigit() || it == '+' || it == '-' || it == ' ' || it == '(' || it == ')' }) {
+            return false
+        }
+        val digits = trimmed.filter { it.isDigit() }
+        if (digits.length < 7 || digits.length > 15) return false
+        // Exclude Indian TRAI 140-series promotional calling numbers (10 digits starting with 140)
+        val localDigits = if (digits.startsWith("91") && digits.length == 12) digits.drop(2) else digits
+        if (localDigits.length == 10 && localDigits.startsWith("140")) return false
+        return true
+    }
+
     private val promotionalKeywords = listOf(
         "off", "% off", "flat rs", "flat ₹", "discount", "sale", "offer",
         "limited period", "limited time", "coupon", "promo code", "use code",

@@ -45,7 +45,8 @@ enum class AppTab(val label: String) {
     INBOX("Inbox"),
     REMINDERS("Reminders"),
     SCHEDULED("Scheduled"),
-    SETTINGS("Settings")
+    SETTINGS("Settings"),
+    ABOUT("About")
 }
 
 enum class InboxFilter(val label: String) {

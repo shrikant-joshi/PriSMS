@@ -19,6 +19,7 @@ import com.fortytwoquirks.prisms.data.local.ReminderEntity
 import com.fortytwoquirks.prisms.domain.DEFAULT_QUICK_REPLY_PILLS
 import com.fortytwoquirks.prisms.domain.NotificationPreferences
 import com.fortytwoquirks.prisms.domain.SmsCategory
+import com.fortytwoquirks.prisms.domain.SmsClassifier
 
 object NotificationHelper {
 
@@ -108,10 +109,7 @@ object NotificationHelper {
         }
     }
 
-    private fun isDialablePhoneNumber(address: String): Boolean {
-        val digits = address.filter { it.isDigit() }
-        return digits.length >= 7 && address.all { it.isDigit() || it == '+' || it == '-' || it == ' ' || it == '(' || it == ')' }
-    }
+    private fun isPhoneSender(address: String): Boolean = SmsClassifier.isPhoneNumberSender(address)
 
     fun showIncomingSmsNotification(
         context: Context,
@@ -211,8 +209,10 @@ object NotificationHelper {
             actionsAdded++
         }
 
+        val isPhoneNumber = isPhoneSender(address)
+
         fun addCallAction() {
-            if (!prefs.actionCall || actionsAdded >= maxActions || !isDialablePhoneNumber(address)) return
+            if (!prefs.actionCall || actionsAdded >= maxActions || !isPhoneNumber) return
             val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$address")).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
             }
@@ -277,8 +277,8 @@ object NotificationHelper {
                     else NotificationCompat.PRIORITY_DEFAULT
                 )
 
-            // Quick Reply action (RemoteInput + pill choices) for Personal / direct senders
-            if (category == SmsCategory.PERSONAL && prefs.actionReply && actionsAdded < maxActions) {
+            // Quick Reply action (RemoteInput + pill choices) ONLY for real phone number senders
+            if (category == SmsCategory.PERSONAL && isPhoneNumber && prefs.actionReply && actionsAdded < maxActions) {
                 val remoteInputBuilder = RemoteInput.Builder(KEY_QUICK_REPLY)
                     .setLabel("Reply to $displayName...")
                 if (prefs.actionQuickReplyPills) {
@@ -314,7 +314,7 @@ object NotificationHelper {
 
             addMarkReadAction()
 
-            if (category == SmsCategory.PERSONAL) {
+            if (category == SmsCategory.PERSONAL && isPhoneNumber) {
                 addCallAction()
                 addRemindLaterAction()
             } else {

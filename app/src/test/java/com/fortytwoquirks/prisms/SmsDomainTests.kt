@@ -188,4 +188,19 @@ class SmsDomainTests {
         assertEquals("Hello\n— Shrikant", sig.appendIfEnabled("Hello\n— Shrikant", enabled = true, signature = "— Shrikant"))
         assertEquals("", sig.appendIfEnabled("   ", enabled = true, signature = "— Shrikant"))
     }
+
+    @Test
+    fun isPhoneNumberSender_excludesDltHeadersShortCodesAndTelemarketers() {
+        assertTrue(SmsClassifier.isPhoneNumberSender("+91 98200 11223"))
+        assertTrue(SmsClassifier.isPhoneNumberSender("9820011223"))
+        assertTrue(SmsClassifier.isPhoneNumberSender("022-4567890"))
+        assertFalse(SmsClassifier.isPhoneNumberSender("AD-HDFCBK-S"))
+        assertFalse(SmsClassifier.isPhoneNumberSender("VM-AMAZON-P"))
+        assertFalse(SmsClassifier.isPhoneNumberSender("HDFCBK"))
+        assertFalse(SmsClassifier.isPhoneNumberSender("56161"))
+        assertFalse(SmsClassifier.isPhoneNumberSender("1909"))
+        assertFalse(SmsClassifier.isPhoneNumberSender("1409123456"))
+        assertFalse(SmsClassifier.isPhoneNumberSender("+911409123456"))
+        assertFalse(SmsClassifier.isPhoneNumberSender(""))
+    }
 }

@@ -13,28 +13,46 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.filled.ScheduleSend
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.AllInbox
 import androidx.compose.material.icons.filled.Inbox
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarOutline
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -53,8 +71,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.fortytwoquirks.prisms.domain.SmsCategory
@@ -64,6 +86,7 @@ import com.fortytwoquirks.prisms.ui.AppTab
 import com.fortytwoquirks.prisms.ui.InboxFilter
 import com.fortytwoquirks.prisms.ui.MainViewModel
 import com.fortytwoquirks.prisms.ui.components.LocalUse24HourFormat
+import com.fortytwoquirks.prisms.ui.screens.AboutScreen
 import com.fortytwoquirks.prisms.ui.screens.InboxScreen
 import com.fortytwoquirks.prisms.ui.screens.RemindersScreen
 import com.fortytwoquirks.prisms.ui.screens.ScheduledScreen
@@ -212,6 +235,7 @@ class MainActivity : ComponentActivity() {
                 fontSize = settings.fontSize
             ) {
                 CompositionLocalProvider(LocalUse24HourFormat provides use24Hour) {
+                val isSubScreen = activeTab == AppTab.SETTINGS || activeTab == AppTab.ABOUT
                 Scaffold(
                     containerColor = MaterialTheme.colorScheme.background,
                     snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -223,18 +247,26 @@ class MainActivity : ComponentActivity() {
                                         .fillMaxWidth()
                                         .statusBarsPadding()
                                 ) {
-                                    if (settings.swapMenuBars) {
-                                        if (activeTab == AppTab.INBOX) {
-                                            MessageTypeTabRow(
-                                                selected = inboxFilter,
-                                                unreadByFilter = unreadByFilter,
-                                                onSelect = { viewModel.selectInboxFilter(it) }
-                                            )
+                                    when {
+                                        isSubScreen -> SubScreenHeader(
+                                            title = if (activeTab == AppTab.SETTINGS) "Settings" else "About PriSMS",
+                                            onBack = { viewModel.navigateBack() }
+                                        )
+                                        settings.swapMenuBars -> {
+                                            if (activeTab == AppTab.INBOX) {
+                                                MessageTypePillsBar(
+                                                    selected = inboxFilter,
+                                                    unreadByFilter = unreadByFilter,
+                                                    onSelect = { viewModel.selectInboxFilter(it) },
+                                                    isBottomBar = false
+                                                )
+                                            }
                                         }
-                                    } else {
-                                        ActionsTabRow(
+                                        else -> ActionsTabRow(
                                             selected = activeTab,
-                                            onSelect = { viewModel.selectTab(it) }
+                                            onSelect = { viewModel.selectTab(it) },
+                                            onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
+                                            onOpenAbout = { viewModel.selectTab(AppTab.ABOUT) }
                                         )
                                     }
                                 }
@@ -242,17 +274,20 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     bottomBar = {
-                        if (openThreadId == null) {
+                        if (openThreadId == null && !isSubScreen) {
                             if (settings.swapMenuBars) {
                                 ActionsBottomBar(
                                     selected = activeTab,
-                                    onSelect = { viewModel.selectTab(it) }
+                                    onSelect = { viewModel.selectTab(it) },
+                                    onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
+                                    onOpenAbout = { viewModel.selectTab(AppTab.ABOUT) }
                                 )
                             } else if (activeTab == AppTab.INBOX) {
-                                MessageTypeBottomBar(
+                                MessageTypePillsBar(
                                     selected = inboxFilter,
                                     unreadByFilter = unreadByFilter,
-                                    onSelect = { viewModel.selectInboxFilter(it) }
+                                    onSelect = { viewModel.selectInboxFilter(it) },
+                                    isBottomBar = true
                                 )
                             }
                         }
@@ -384,8 +419,11 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onImportBackup = {
                                         importLauncher.launch(arrayOf("application/json", "*/*"))
-                                    }
+                                    },
+                                    onOpenAbout = { viewModel.selectTab(AppTab.ABOUT) }
                                 )
+
+                                AppTab.ABOUT -> AboutScreen()
                             }
                         }
                     }
@@ -422,46 +460,111 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private val primaryTabs = listOf(AppTab.INBOX, AppTab.REMINDERS, AppTab.SCHEDULED)
+
 @Composable
-private fun ActionsTabRow(selected: AppTab, onSelect: (AppTab) -> Unit) {
-    TabRow(
-        selectedTabIndex = selected.ordinal,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        divider = { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant) }
-    ) {
-        AppTab.entries.forEach { tab ->
-            val icon = when (tab) {
-                AppTab.INBOX -> Icons.Default.Inbox
-                AppTab.REMINDERS -> Icons.Default.Alarm
-                AppTab.SCHEDULED -> Icons.AutoMirrored.Filled.ScheduleSend
-                AppTab.SETTINGS -> Icons.Default.Settings
+private fun SubScreenHeader(title: String, onBack: () -> Unit) {
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
             }
-            Tab(
-                selected = selected == tab,
-                onClick = { onSelect(tab) },
-                icon = { Icon(icon, contentDescription = tab.label, modifier = Modifier.size(18.dp)) },
-                text = {
-                    Text(
-                        text = tab.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (selected == tab) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1
-                    )
-                }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
             )
         }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
 }
 
 @Composable
-private fun ActionsBottomBar(selected: AppTab, onSelect: (AppTab) -> Unit) {
+private fun ActionsTabRow(
+    selected: AppTab,
+    onSelect: (AppTab) -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenAbout: () -> Unit
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    val selectedIdx = primaryTabs.indexOf(selected).coerceAtLeast(0)
+
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TabRow(
+                selectedTabIndex = selectedIdx,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                divider = {},
+                modifier = Modifier.weight(1f)
+            ) {
+                primaryTabs.forEach { tab ->
+                    val icon = when (tab) {
+                        AppTab.INBOX -> Icons.Default.Inbox
+                        AppTab.REMINDERS -> Icons.Default.Alarm
+                        AppTab.SCHEDULED -> Icons.AutoMirrored.Filled.ScheduleSend
+                        else -> Icons.Default.Inbox
+                    }
+                    Tab(
+                        selected = selected == tab,
+                        onClick = { onSelect(tab) },
+                        icon = { Icon(icon, contentDescription = tab.label, modifier = Modifier.size(19.dp)) },
+                        text = {
+                            Text(
+                                text = tab.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected == tab) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
+                    )
+                }
+            }
+            Box {
+                IconButton(onClick = { menuExpanded = true }) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "More options")
+                }
+                OverflowSettingsMenu(
+                    expanded = menuExpanded,
+                    onDismiss = { menuExpanded = false },
+                    onOpenSettings = {
+                        menuExpanded = false
+                        onOpenSettings()
+                    },
+                    onOpenAbout = {
+                        menuExpanded = false
+                        onOpenAbout()
+                    }
+                )
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    }
+}
+
+@Composable
+private fun ActionsBottomBar(
+    selected: AppTab,
+    onSelect: (AppTab) -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenAbout: () -> Unit
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+
     NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow, tonalElevation = 0.dp) {
-        AppTab.entries.forEach { tab ->
+        primaryTabs.forEach { tab ->
             val icon = when (tab) {
                 AppTab.INBOX -> Icons.Default.Inbox
                 AppTab.REMINDERS -> Icons.Default.Alarm
                 AppTab.SCHEDULED -> Icons.AutoMirrored.Filled.ScheduleSend
-                AppTab.SETTINGS -> Icons.Default.Settings
+                else -> Icons.Default.Inbox
             }
             NavigationBarItem(
                 selected = selected == tab,
@@ -470,81 +573,152 @@ private fun ActionsBottomBar(selected: AppTab, onSelect: (AppTab) -> Unit) {
                 label = { Text(tab.label, style = MaterialTheme.typography.labelSmall, maxLines = 1) }
             )
         }
+        NavigationBarItem(
+            selected = false,
+            onClick = { menuExpanded = true },
+            icon = {
+                Box {
+                    Icon(Icons.Default.MoreVert, contentDescription = "More options")
+                    OverflowSettingsMenu(
+                        expanded = menuExpanded,
+                        onDismiss = { menuExpanded = false },
+                        onOpenSettings = {
+                            menuExpanded = false
+                            onOpenSettings()
+                        },
+                        onOpenAbout = {
+                            menuExpanded = false
+                            onOpenAbout()
+                        }
+                    )
+                }
+            },
+            label = { Text("More", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+        )
     }
 }
 
 @Composable
-private fun MessageTypeTabRow(
+private fun OverflowSettingsMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenAbout: () -> Unit
+) {
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        DropdownMenuItem(
+            text = { Text("Settings") },
+            leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
+            onClick = onOpenSettings
+        )
+        DropdownMenuItem(
+            text = { Text("About PriSMS") },
+            leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
+            onClick = onOpenAbout
+        )
+    }
+}
+
+@Composable
+private fun MessageTypePillsBar(
     selected: InboxFilter,
     unreadByFilter: Map<InboxFilter, Int>,
-    onSelect: (InboxFilter) -> Unit
+    onSelect: (InboxFilter) -> Unit,
+    isBottomBar: Boolean
 ) {
-    TabRow(
-        selectedTabIndex = selected.ordinal,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        divider = { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant) }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(selected) {
+        listState.animateScrollToItem(index = selected.ordinal)
+    }
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth()
     ) {
-        InboxFilter.entries.forEach { filter ->
-            val isSelected = selected == filter
-            val count = unreadByFilter[filter] ?: 0
-            val label = messageTypeShortLabel(filter)
-            Tab(
-                selected = isSelected,
-                onClick = { onSelect(filter) },
-                text = {
-                    if (count > 0) {
-                        BadgedBox(badge = { Badge { Text("$count") } }) {
-                            Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (isBottomBar) Modifier.navigationBarsPadding() else Modifier)
+        ) {
+            if (isBottomBar) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
+            LazyRow(
+                state = listState,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                itemsIndexed(InboxFilter.entries, key = { _, f -> f.name }) { _, filter ->
+                    val isSelected = selected == filter
+                    val count = unreadByFilter[filter] ?: 0
+                    val icon = when (filter) {
+                        InboxFilter.PERSONAL -> Icons.Default.Person
+                        InboxFilter.TRANSACTIONS -> Icons.AutoMirrored.Filled.ReceiptLong
+                        InboxFilter.PROMOTIONS -> Icons.Default.LocalOffer
+                        InboxFilter.STARRED -> if (isSelected) Icons.Default.Star else Icons.Outlined.StarOutline
+                        InboxFilter.ALL -> Icons.Default.AllInbox
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (isSelected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = if (isSelected) null
+                        else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable { onSelect(filter) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = if (isSelected) MaterialTheme.colorScheme.onPrimary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(Modifier.width(7.dp))
+                            Text(
+                                text = filter.label,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) MaterialTheme.colorScheme.onPrimary
+                                else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1
+                            )
+                            if (count > 0) {
+                                Spacer(Modifier.width(7.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (isSelected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.22f)
+                                            else MaterialTheme.colorScheme.primary
+                                        )
+                                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "$count",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary
+                                        else MaterialTheme.colorScheme.onPrimary
+                                    )
+                                }
+                            }
                         }
-                    } else {
-                        Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                     }
                 }
-            )
-        }
-    }
-}
-
-@Composable
-private fun MessageTypeBottomBar(
-    selected: InboxFilter,
-    unreadByFilter: Map<InboxFilter, Int>,
-    onSelect: (InboxFilter) -> Unit
-) {
-    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow, tonalElevation = 0.dp) {
-        InboxFilter.entries.forEach { filter ->
-            val isSelected = selected == filter
-            val count = unreadByFilter[filter] ?: 0
-            val icon = when (filter) {
-                InboxFilter.PERSONAL -> Icons.Default.Person
-                InboxFilter.TRANSACTIONS -> Icons.AutoMirrored.Filled.ReceiptLong
-                InboxFilter.PROMOTIONS -> Icons.Default.LocalOffer
-                InboxFilter.STARRED -> if (isSelected) Icons.Default.Star else Icons.Outlined.StarOutline
-                InboxFilter.ALL -> Icons.Default.AllInbox
             }
-            val shortLabel = messageTypeShortLabel(filter)
-            NavigationBarItem(
-                selected = isSelected,
-                onClick = { onSelect(filter) },
-                icon = {
-                    if (count > 0) {
-                        BadgedBox(badge = { Badge { Text("$count") } }) {
-                            Icon(icon, contentDescription = filter.label)
-                        }
-                    } else {
-                        Icon(icon, contentDescription = filter.label)
-                    }
-                },
-                label = { Text(shortLabel, style = MaterialTheme.typography.labelSmall, maxLines = 1) }
-            )
+            if (!isBottomBar) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
         }
     }
-}
-
-private fun messageTypeShortLabel(filter: InboxFilter): String = when (filter) {
-    InboxFilter.PERSONAL -> "Personal"
-    InboxFilter.TRANSACTIONS -> "Txns"
-    InboxFilter.PROMOTIONS -> "Promos"
-    InboxFilter.STARRED -> "Starred"
-    InboxFilter.ALL -> "All"
 }
