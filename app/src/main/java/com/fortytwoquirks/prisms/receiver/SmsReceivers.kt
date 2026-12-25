@@ -135,8 +135,10 @@ private suspend fun handleIncomingSms(
         body = body,
         category = classification.category,
         otpCode = classification.otpCode,
+        parsedReminder = parsedReminder,
         prefs = settings.notificationPrefs,
-        quickReplyPills = settings.quickReplyPills
+        quickReplyPills = settings.quickReplyPills,
+        use24Hour = NotificationHelper.resolveUse24Hour(context, settings.timeFormat)
     )
     repo.triggerRefresh()
 }

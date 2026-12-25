@@ -112,6 +112,10 @@
                 <action android:name="com.fortytwoquirks.prisms.ACTION_BLOCK_SENDER" />
                 <action android:name="com.fortytwoquirks.prisms.ACTION_QUICK_REPLY" />
                 <action android:name="com.fortytwoquirks.prisms.ACTION_REMIND_LATER" />
+                <action android:name="com.fortytwoquirks.prisms.ACTION_COMPLETE_REMINDER" />
+                <action android:name="com.fortytwoquirks.prisms.ACTION_COPY_VALUE" />
+                <action android:name="com.fortytwoquirks.prisms.ACTION_STAR_SMS" />
+                <action android:name="com.fortytwoquirks.prisms.ACTION_SNOOZE_REMINDER" />
             </intent-filter>
         </receiver>
 

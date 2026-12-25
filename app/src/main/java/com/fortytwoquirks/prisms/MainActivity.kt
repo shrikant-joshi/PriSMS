@@ -116,11 +116,13 @@ class MainActivity : ComponentActivity() {
             val unreadOnly by viewModel.unreadOnly.collectAsState()
             val searchQuery by viewModel.searchQuery.collectAsState()
             val threads by viewModel.threads.collectAsState()
+            val isInitialLoad by viewModel.isInitialLoad.collectAsState()
             val messages by viewModel.messages.collectAsState()
             val reminders by viewModel.reminders.collectAsState()
             val scheduledSms by viewModel.scheduledSms.collectAsState()
             val blockedSenders by viewModel.blockedSenders.collectAsState()
             val openThreadId by viewModel.openThreadId.collectAsState()
+            val highlightedSmsId by viewModel.highlightedSmsId.collectAsState()
             val isDefaultSms by viewModel.isDefaultSms.collectAsState()
             val hasSmsPermission by viewModel.hasSmsPermission.collectAsState()
             val pendingDeletedThreadIds by viewModel.pendingDeletedThreadIds.collectAsState()
@@ -309,6 +311,8 @@ class MainActivity : ComponentActivity() {
                             ThreadScreen(
                                 threadId = threadId,
                                 messages = threadMessages,
+                                highlightedSmsId = highlightedSmsId,
+                                onHighlightConsumed = { viewModel.clearHighlightedSms() },
                                 onBack = { viewModel.closeThread() },
                                 onSend = { tId, addr, body -> viewModel.sendMessage(tId, addr, body) },
                                 onScheduleSend = { addr, name, body, atMs ->
@@ -330,6 +334,7 @@ class MainActivity : ComponentActivity() {
                             when (activeTab) {
                                 AppTab.INBOX -> InboxScreen(
                                     threads = threads,
+                                    isLoading = isInitialLoad,
                                     archivedThreadIds = settings.archivedThreadIds,
                                     pendingDeletedThreadIds = pendingDeletedThreadIds,
                                     leftSwipeAction = settings.leftSwipeAction,
@@ -420,7 +425,8 @@ class MainActivity : ComponentActivity() {
                                     onImportBackup = {
                                         importLauncher.launch(arrayOf("application/json", "*/*"))
                                     },
-                                    onOpenAbout = { viewModel.selectTab(AppTab.ABOUT) }
+                                    onOpenAbout = { viewModel.selectTab(AppTab.ABOUT) },
+                                    onFeedback = { viewModel.emit(it) }
                                 )
 
                                 AppTab.ABOUT -> AboutScreen()
@@ -440,14 +446,21 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleDeepLink(intent)
     }
 
     private fun handleDeepLink(intent: Intent?) {
         if (intent == null) return
         val threadId = intent.getLongExtra(NotificationHelper.EXTRA_THREAD_ID, -1L)
-        if (threadId > 0) {
-            viewModel.openThread(threadId)
+        val smsId = intent.getLongExtra(NotificationHelper.EXTRA_SMS_ID, -1L)
+        val address = intent.getStringExtra(NotificationHelper.EXTRA_ADDRESS).orEmpty()
+        if (threadId > 0 || smsId > 0) {
+            viewModel.openThreadFromNotification(threadId, smsId, address)
+            return
+        }
+        if (intent.getStringExtra(NotificationHelper.EXTRA_OPEN_TAB) == "REMINDERS") {
+            viewModel.selectTab(AppTab.REMINDERS)
             return
         }
         val scheme = intent.data?.scheme

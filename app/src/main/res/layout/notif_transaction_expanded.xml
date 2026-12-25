@@ -1,0 +1,357 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <!-- Top hero block: left facts + right inline glyph buttons -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <!-- Meta row: semantic pill + clean sender -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
+
+                <TextView
+                    android:id="@+id/notif_badge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/notif_pill_sky"
+                    android:paddingStart="6dp"
+                    android:paddingEnd="6dp"
+                    android:paddingTop="1.5dp"
+                    android:paddingBottom="1.5dp"
+                    android:text="OTP"
+                    android:textColor="@color/notif_sky_fg"
+                    android:textSize="10sp"
+                    android:textStyle="bold"
+                    android:letterSpacing="0.06"
+                    android:maxLines="1"
+                    android:includeFontPadding="false" />
+
+                <TextView
+                    android:id="@+id/notif_sender"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="7dp"
+                    android:text="HDFCBK"
+                    android:textColor="@color/notif_text_muted"
+                    android:textSize="12.5sp"
+                    android:fontFamily="sans-serif-medium"
+                    android:maxLines="1"
+                    android:ellipsize="end"
+                    android:includeFontPadding="false" />
+            </LinearLayout>
+
+            <!-- Prominent hero metric + suffix -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:baselineAligned="true">
+
+                <TextView
+                    android:id="@+id/notif_headline"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="₹2,450.00"
+                    android:textColor="@color/notif_text_primary"
+                    android:textSize="21sp"
+                    android:fontFamily="sans-serif-medium"
+                    android:textStyle="bold"
+                    android:fontFeatureSettings="tnum"
+                    android:maxLines="1"
+                    android:ellipsize="end"
+                    android:includeFontPadding="false" />
+
+                <TextView
+                    android:id="@+id/notif_headline_otp"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:visibility="gone"
+                    android:text="482 913"
+                    android:textColor="@color/notif_text_primary"
+                    android:textSize="23sp"
+                    android:fontFamily="monospace"
+                    android:textStyle="bold"
+                    android:letterSpacing="0.08"
+                    android:maxLines="1"
+                    android:includeFontPadding="false" />
+
+                <TextView
+                    android:id="@+id/notif_suffix"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="8dp"
+                    android:text="Valid 10 min"
+                    android:textColor="@color/notif_text_subtle"
+                    android:textSize="12sp"
+                    android:fontFamily="sans-serif-medium"
+                    android:maxLines="1"
+                    android:ellipsize="end"
+                    android:includeFontPadding="false" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Right-side inline quick-action icon buttons (up to 2, generous 10dp gap) -->
+        <LinearLayout
+            android:id="@+id/notif_inline_actions"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:visibility="gone">
+
+            <ImageButton
+                android:id="@+id/notif_action_1"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="@drawable/notif_btn_sky"
+                android:padding="9dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_notif_copy"
+                android:contentDescription="Action 1"
+                android:visibility="gone" />
+
+            <ImageButton
+                android:id="@+id/notif_action_2"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_marginStart="10dp"
+                android:background="@drawable/notif_btn_rose"
+                android:padding="9dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_notif_delete"
+                android:contentDescription="Action 2"
+                android:visibility="gone" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Hairline divider above structured fields -->
+    <LinearLayout
+        android:id="@+id/notif_divider"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="7dp"
+        android:layout_marginBottom="5dp"
+        android:background="@color/notif_divider"
+        android:orientation="horizontal" />
+
+    <!-- Structured key-value detail rows (up to 3 rows for clean vertical budget) -->
+    <LinearLayout
+        android:id="@+id/notif_row_1"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:paddingTop="1.5dp"
+        android:paddingBottom="1.5dp">
+
+        <TextView
+            android:id="@+id/notif_row_1_label"
+            android:layout_width="64dp"
+            android:layout_height="wrap_content"
+            android:text="For"
+            android:textColor="@color/notif_text_subtle"
+            android:textSize="12sp"
+            android:maxLines="1" />
+
+        <TextView
+            android:id="@+id/notif_row_1_value"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="HDFC Bank NetBanking login"
+            android:textColor="@color/notif_text_primary"
+            android:textSize="12.5sp"
+            android:fontFamily="sans-serif-medium"
+            android:maxLines="1"
+            android:ellipsize="end" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/notif_row_2"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:paddingTop="1.5dp"
+        android:paddingBottom="1.5dp">
+
+        <TextView
+            android:id="@+id/notif_row_2_label"
+            android:layout_width="64dp"
+            android:layout_height="wrap_content"
+            android:text="Account"
+            android:textColor="@color/notif_text_subtle"
+            android:textSize="12sp"
+            android:maxLines="1" />
+
+        <TextView
+            android:id="@+id/notif_row_2_value"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="A/C ••9012 • UPI"
+            android:textColor="@color/notif_text_primary"
+            android:textSize="12.5sp"
+            android:fontFamily="sans-serif-medium"
+            android:maxLines="1"
+            android:ellipsize="end" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/notif_row_3"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:paddingTop="1.5dp"
+        android:paddingBottom="1.5dp">
+
+        <TextView
+            android:id="@+id/notif_row_3_label"
+            android:layout_width="64dp"
+            android:layout_height="wrap_content"
+            android:text="Balance"
+            android:textColor="@color/notif_text_subtle"
+            android:textSize="12sp"
+            android:maxLines="1" />
+
+        <TextView
+            android:id="@+id/notif_row_3_value"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="₹48,120.50"
+            android:textColor="@color/notif_text_primary"
+            android:textSize="12.5sp"
+            android:fontFamily="sans-serif-medium"
+            android:fontFeatureSettings="tnum"
+            android:maxLines="1"
+            android:ellipsize="end" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/notif_row_4"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:visibility="gone"
+        android:orientation="horizontal"
+        android:paddingTop="1.5dp"
+        android:paddingBottom="1.5dp">
+
+        <TextView
+            android:id="@+id/notif_row_4_label"
+            android:layout_width="64dp"
+            android:layout_height="wrap_content"
+            android:text="Ref"
+            android:textColor="@color/notif_text_subtle"
+            android:textSize="12sp"
+            android:maxLines="1" />
+
+        <TextView
+            android:id="@+id/notif_row_4_value"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text=""
+            android:textColor="@color/notif_text_primary"
+            android:textSize="12.5sp"
+            android:fontFamily="sans-serif-medium"
+            android:maxLines="1"
+            android:ellipsize="end" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/notif_hint"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:text="Tap to view full SMS"
+        android:textColor="@color/notif_text_subtle"
+        android:textSize="10.5sp"
+        android:includeFontPadding="false" />
+
+    <!-- Uniform, justified 3-slot bottom pill bar (Slot 1: Mark Read, Slot 2: Contextual, Slot 3: Delete) -->
+    <LinearLayout
+        android:id="@+id/notif_pill_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="9dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/notif_pill_1"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_weight="1"
+            android:background="@drawable/notif_btn_slate"
+            android:gravity="center"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:text="Mark Read"
+            android:textColor="@color/notif_text_primary"
+            android:textSize="12.5sp"
+            android:fontFamily="sans-serif-medium"
+            android:textStyle="bold"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:includeFontPadding="false" />
+
+        <TextView
+            android:id="@+id/notif_pill_2"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_weight="1"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/notif_btn_sky"
+            android:gravity="center"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:text="Remind +1h"
+            android:textColor="@color/notif_sky_fg"
+            android:textSize="12.5sp"
+            android:fontFamily="sans-serif-medium"
+            android:textStyle="bold"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:includeFontPadding="false" />
+
+        <TextView
+            android:id="@+id/notif_pill_3"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_weight="1"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/notif_btn_rose"
+            android:gravity="center"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:text="Delete"
+            android:textColor="@color/notif_rose_fg"
+            android:textSize="12.5sp"
+            android:fontFamily="sans-serif-medium"
+            android:textStyle="bold"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:includeFontPadding="false" />
+    </LinearLayout>
+
+</LinearLayout>

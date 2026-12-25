@@ -37,9 +37,11 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class AppTab(val label: String) {
     INBOX("Inbox"),
@@ -109,6 +111,9 @@ class MainViewModel(
     private val _openThreadId = MutableStateFlow<Long?>(null)
     val openThreadId: StateFlow<Long?> = _openThreadId.asStateFlow()
 
+    private val _highlightedSmsId = MutableStateFlow<Long?>(null)
+    val highlightedSmsId: StateFlow<Long?> = _highlightedSmsId.asStateFlow()
+
     private val _isDefaultSms = MutableStateFlow(repository.provider.isDefaultSmsApp())
     val isDefaultSms: StateFlow<Boolean> = _isDefaultSms.asStateFlow()
 
@@ -127,17 +132,24 @@ class MainViewModel(
     private val _feedbackEvents = MutableSharedFlow<UiFeedback>(extraBufferCapacity = 8)
     val feedbackEvents: SharedFlow<UiFeedback> = _feedbackEvents.asSharedFlow()
 
+    private val _isInitialLoad = MutableStateFlow(true)
+    val isInitialLoad: StateFlow<Boolean> = _isInitialLoad.asStateFlow()
+
     private var launchFolderApplied = false
 
     init {
         viewModelScope.launch {
             repository.purgeDemoDataIfLivePermissionGranted()
             repository.loadDemoMessagesIfEmpty()
-            applyLaunchFolderOnce()
+            val initialThreads = withTimeoutOrNull(5_000L) {
+                repository.threadsFlow.first()
+            }.orEmpty()
+            _isInitialLoad.value = false
+            applyLaunchFolderOnce(initialThreads)
         }
     }
 
-    private suspend fun applyLaunchFolderOnce() {
+    private suspend fun applyLaunchFolderOnce(initialThreads: List<SmsThreadSummary>) {
         if (launchFolderApplied) return
         launchFolderApplied = true
         val snapshot = repository.settingsStore.getSnapshot()
@@ -146,7 +158,7 @@ class MainViewModel(
             LaunchFolder.TRANSACTIONS -> InboxFilter.TRANSACTIONS
             LaunchFolder.PROMOTIONS -> InboxFilter.PROMOTIONS
             LaunchFolder.LAST_RECEIVED -> {
-                val latestCategory = threads.value
+                val latestCategory = initialThreads
                     .filter { it.category != SmsCategory.BLOCKED && it.threadId !in snapshot.archivedThreadIds }
                     .maxByOrNull { it.latestTimestamp }
                     ?.category
@@ -201,6 +213,7 @@ class MainViewModel(
     fun navigateBack(): Boolean {
         if (_openThreadId.value != null) {
             _openThreadId.value = null
+            _highlightedSmsId.value = null
             return true
         }
         if (tabHistory.isNotEmpty()) {
@@ -230,10 +243,54 @@ class MainViewModel(
         _searchQuery.value = query
     }
 
-    fun openThread(threadId: Long) {
+    fun openThread(threadId: Long, highlightSmsId: Long? = null) {
+        _highlightedSmsId.value = highlightSmsId
         _openThreadId.value = threadId
         viewModelScope.launch {
             repository.markThreadRead(threadId)
+        }
+    }
+
+    fun clearHighlightedSms() {
+        _highlightedSmsId.value = null
+    }
+
+    /**
+     * Resolves a notification tap to the exact thread and SMS bubble, even on a cold launch
+     * when the SMS provider flow has not finished its initial emission yet.
+     */
+    fun openThreadFromNotification(threadId: Long, smsId: Long, address: String) {
+        if (threadId > 0) {
+            openThread(threadId, highlightSmsId = smsId.takeIf { it > 0 })
+            return
+        }
+        val normalizedTarget = address.takeIf { it.isNotBlank() }?.let { repository.normalizeAddress(it) }
+        viewModelScope.launch {
+            val loadedMessages = messages.value.ifEmpty {
+                withTimeoutOrNull(3_000L) {
+                    repository.messagesFlow.first { it.isNotEmpty() }
+                }.orEmpty()
+            }
+            val msgById = smsId.takeIf { it > 0 }?.let { id ->
+                loadedMessages.firstOrNull { msg ->
+                    msg.id == id && (normalizedTarget == null || repository.normalizeAddress(msg.address) == normalizedTarget)
+                }
+            }
+            if (msgById != null) {
+                openThread(msgById.threadId, highlightSmsId = msgById.id)
+                return@launch
+            }
+            if (!normalizedTarget.isNullOrBlank()) {
+                val msgByAddr = loadedMessages
+                    .filter { repository.normalizeAddress(it.address) == normalizedTarget }
+                    .maxByOrNull { it.timestamp }
+                if (msgByAddr != null) {
+                    openThread(msgByAddr.threadId, highlightSmsId = msgByAddr.id)
+                    return@launch
+                }
+            }
+            selectTab(AppTab.REMINDERS)
+            emit("Original message was deleted or isn't in your inbox")
         }
     }
 
@@ -245,6 +302,7 @@ class MainViewModel(
             openThread(existing.threadId)
         } else {
             val threadId = repository.provider.getOrCreateThreadId(address)
+            _highlightedSmsId.value = null
             _openThreadId.value = threadId
         }
     }
@@ -258,7 +316,7 @@ class MainViewModel(
             }
         }
         if (msgById != null) {
-            openThread(msgById.threadId)
+            openThread(msgById.threadId, highlightSmsId = msgById.id)
             return true
         }
 
@@ -276,6 +334,7 @@ class MainViewModel(
 
     fun closeThread() {
         _openThreadId.value = null
+        _highlightedSmsId.value = null
     }
 
     fun toggleStar(smsId: Long) {

@@ -1,6 +1,9 @@
 package com.fortytwoquirks.prisms.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -54,6 +58,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +67,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -73,6 +79,7 @@ import com.fortytwoquirks.prisms.ui.components.categoryColor
 import com.fortytwoquirks.prisms.ui.components.copyToClipboard
 import com.fortytwoquirks.prisms.ui.components.formatFullDateTime
 import com.fortytwoquirks.prisms.ui.theme.AppPalette
+import kotlinx.coroutines.delay
 import java.util.concurrent.TimeUnit
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -80,6 +87,8 @@ import java.util.concurrent.TimeUnit
 fun ThreadScreen(
     threadId: Long,
     messages: List<SmsMessageModel>,
+    highlightedSmsId: Long? = null,
+    onHighlightConsumed: () -> Unit = {},
     onBack: () -> Unit,
     onSend: (threadId: Long, address: String, body: String) -> Unit,
     onScheduleSend: (address: String, name: String, body: String, atMillis: Long) -> Unit,
@@ -95,6 +104,31 @@ fun ThreadScreen(
 ) {
     val context = LocalContext.current
     val sortedMessages = remember(messages) { messages.sortedBy { it.timestamp } }
+    val listState = rememberLazyListState()
+    var pulsedMessageId by remember(threadId) { mutableStateOf<Long?>(null) }
+    var initialScrollDone by remember(threadId) { mutableStateOf(false) }
+
+    LaunchedEffect(threadId, sortedMessages.size, highlightedSmsId) {
+        if (sortedMessages.isEmpty()) return@LaunchedEffect
+        val targetId = highlightedSmsId
+        if (targetId != null) {
+            val targetIdx = sortedMessages.indexOfFirst { it.id == targetId }
+            if (targetIdx >= 0) {
+                listState.scrollToItem(targetIdx)
+                initialScrollDone = true
+                pulsedMessageId = targetId
+                delay(2_600L)
+                pulsedMessageId = null
+                onHighlightConsumed()
+                return@LaunchedEffect
+            }
+        }
+        if (!initialScrollDone) {
+            listState.scrollToItem(sortedMessages.lastIndex)
+            initialScrollDone = true
+        }
+    }
+
     val first = sortedMessages.lastOrNull()
     val address = first?.address ?: "Unknown"
     val displayName = first?.displayName ?: address
@@ -312,6 +346,7 @@ fun ThreadScreen(
         }
     ) { padding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
@@ -323,6 +358,7 @@ fun ThreadScreen(
                 MessageBubble(
                     msg = msg,
                     isSelected = isSelected,
+                    isHighlighted = msg.id == pulsedMessageId,
                     onTap = {
                         if (selectionMode) {
                             selectedMessageIds = if (isSelected) selectedMessageIds - msg.id
@@ -562,16 +598,31 @@ fun ThreadScreen(
 private fun MessageBubble(
     msg: SmsMessageModel,
     isSelected: Boolean,
+    isHighlighted: Boolean = false,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
     onCopyOtp: (String) -> Unit
 ) {
     val isIncoming = msg.isIncoming
-    val bubbleColor = when {
+    val baseBubbleColor = when {
         isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
         isIncoming -> MaterialTheme.colorScheme.surfaceContainer
         else -> MaterialTheme.colorScheme.primaryContainer
     }
+    val bubbleColor by animateColorAsState(
+        targetValue = if (isHighlighted && !isSelected) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
+        } else {
+            baseBubbleColor
+        },
+        animationSpec = tween(durationMillis = 420),
+        label = "smsHighlightFill"
+    )
+    val highlightBorderColor by animateColorAsState(
+        targetValue = if (isHighlighted) MaterialTheme.colorScheme.primary else Color.Transparent,
+        animationSpec = tween(durationMillis = 420),
+        label = "smsHighlightBorder"
+    )
     val textColor = when {
         isSelected -> MaterialTheme.colorScheme.onBackground
         isIncoming -> MaterialTheme.colorScheme.onSurface
@@ -616,6 +667,7 @@ private fun MessageBubble(
                     bottomEnd = if (isIncoming) 18.dp else 4.dp
                 ),
                 color = bubbleColor,
+                border = if (highlightBorderColor != Color.Transparent) BorderStroke(1.5.dp, highlightBorderColor) else null,
                 modifier = Modifier
                     .widthIn(max = 310.dp)
                     .combinedClickable(onClick = onTap, onLongClick = onLongPress)

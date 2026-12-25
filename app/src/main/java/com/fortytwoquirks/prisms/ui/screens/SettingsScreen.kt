@@ -27,9 +27,13 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
@@ -39,6 +43,7 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Swipe
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -62,9 +67,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.fortytwoquirks.prisms.BuildConfig
 import com.fortytwoquirks.prisms.data.local.AppSettings
 import com.fortytwoquirks.prisms.data.local.SenderRuleEntity
@@ -72,11 +80,15 @@ import com.fortytwoquirks.prisms.domain.AccentTheme
 import com.fortytwoquirks.prisms.domain.AutoCleanRules
 import com.fortytwoquirks.prisms.domain.FontSizeOption
 import com.fortytwoquirks.prisms.domain.LaunchFolder
+import com.fortytwoquirks.prisms.domain.NotificationKind
 import com.fortytwoquirks.prisms.domain.NotificationPreferences
+import com.fortytwoquirks.prisms.domain.SmartNotificationSummary
 import com.fortytwoquirks.prisms.domain.SmsThreadSummary
 import com.fortytwoquirks.prisms.domain.SwipeAction
 import com.fortytwoquirks.prisms.domain.ThemeMode
 import com.fortytwoquirks.prisms.domain.TimeFormatOption
+import com.fortytwoquirks.prisms.notifications.NotificationHelper
+import com.fortytwoquirks.prisms.ui.components.LocalUse24HourFormat
 import com.fortytwoquirks.prisms.ui.components.formatFullDateTime
 import com.fortytwoquirks.prisms.ui.theme.AppPalette
 import com.fortytwoquirks.prisms.ui.theme.accentColorsFor
@@ -121,11 +133,15 @@ fun SettingsScreen(
     onExportSettingsBackup: () -> Unit,
     onExportMessagesBackup: () -> Unit,
     onImportBackup: () -> Unit,
-    onOpenAbout: () -> Unit
+    onOpenAbout: () -> Unit,
+    onFeedback: (String) -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val use24Hour = LocalUse24HourFormat.current
     var expandedSection by remember { mutableStateOf<SettingsSection?>(null) }
     var showBlockDialog by remember { mutableStateOf(false) }
     var showConfirmCleanup by remember { mutableStateOf(false) }
+    var previewPreset by remember { mutableStateOf(NotificationHelper.SampleNotificationPreset.DEBIT) }
 
     fun toggle(section: SettingsSection) {
         expandedSection = if (expandedSection == section) null else section
@@ -497,6 +513,52 @@ fun SettingsScreen(
                     checked = np.notifyScheduledStatus,
                     onCheckedChange = { onUpdateNotificationPrefs(np.copy(notifyScheduledStatus = it)) }
                 )
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                Text("Smart Notification Cards", style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.height(4.dp))
+                ToggleRow(
+                    title = "Highlight key info cleanly",
+                    subtitle = "Extract OTPs, debits, credits, balances & reminders while hiding boilerplate text.",
+                    checked = np.smartNotifications,
+                    onCheckedChange = { onUpdateNotificationPrefs(np.copy(smartNotifications = it)) }
+                )
+                AnimatedVisibility(visible = np.smartNotifications) {
+                    Column(modifier = Modifier.padding(top = 6.dp)) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            NotificationHelper.SampleNotificationPreset.entries.forEach { preset ->
+                                FilterChip(
+                                    selected = previewPreset == preset,
+                                    onClick = { previewPreset = preset },
+                                    label = { Text(preset.label, style = MaterialTheme.typography.labelMedium) }
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        val sampleSummary = remember(previewPreset, use24Hour) {
+                            NotificationHelper.buildSampleSummary(previewPreset, use24Hour)
+                        }
+                        if (sampleSummary != null) {
+                            SmartNotificationPreviewCard(
+                                summary = sampleSummary,
+                                onSendTest = {
+                                    val posted = NotificationHelper.showSampleSmartNotification(
+                                        context = context,
+                                        sample = previewPreset,
+                                        use24Hour = use24Hour
+                                    )
+                                    onFeedback(
+                                        if (posted) "Sent sample ${previewPreset.label} alert to your shade"
+                                        else "Grant notification permission to preview live alerts"
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
                 Text("Notification Action Buttons", style = MaterialTheme.typography.labelLarge)
@@ -1016,3 +1078,243 @@ private fun ToggleRow(
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
+
+@Composable
+private fun SmartNotificationPreviewCard(
+    summary: SmartNotificationSummary,
+    onSendTest: () -> Unit
+) {
+    val accent = when (summary.kind) {
+        NotificationKind.OTP -> AppPalette.Sky
+        NotificationKind.DEBIT -> AppPalette.Rose
+        NotificationKind.CREDIT -> AppPalette.Emerald
+        NotificationKind.BALANCE -> AppPalette.Teal
+        NotificationKind.BILL_DUE -> AppPalette.Amber
+        NotificationKind.TRAVEL -> AppPalette.Sky
+        NotificationKind.MOVIE -> AppPalette.Violet
+        NotificationKind.DELIVERY -> AppPalette.Teal
+        NotificationKind.APPOINTMENT, NotificationKind.REMINDER -> AppPalette.Emerald
+        NotificationKind.TRANSACTION -> if (summary.badgeLabel == "PAID") AppPalette.Emerald else AppPalette.Sky
+    }
+    val highlightSuffix = summary.kind in setOf(
+        NotificationKind.DEBIT,
+        NotificationKind.CREDIT,
+        NotificationKind.BILL_DUE
+    )
+
+    val inlinePreviewIcons: List<Pair<ImageVector, Color>> = when (summary.kind) {
+        NotificationKind.OTP -> listOf(Icons.Default.ContentCopy to AppPalette.Sky)
+        NotificationKind.DEBIT, NotificationKind.CREDIT, NotificationKind.BALANCE ->
+            listOf(Icons.Default.ContentCopy to accent, Icons.Outlined.StarOutline to AppPalette.Amber)
+        NotificationKind.BILL_DUE -> listOf(Icons.Default.ContentCopy to AppPalette.Amber, Icons.Default.Event to AppPalette.Teal)
+        NotificationKind.TRAVEL -> listOf(Icons.Default.ContentCopy to AppPalette.Sky, Icons.Default.Event to AppPalette.Teal)
+        else -> listOf(Icons.Outlined.StarOutline to AppPalette.Amber)
+    }
+
+    val bottomPills: List<Pair<String, Color>?> = when (summary.kind) {
+        NotificationKind.OTP -> listOf(
+            "Mark Read" to MaterialTheme.colorScheme.onSurface,
+            null,
+            "Delete" to AppPalette.Rose
+        )
+        NotificationKind.BILL_DUE -> listOf(
+            "Mark Read" to MaterialTheme.colorScheme.onSurface,
+            "Due day" to AppPalette.Amber,
+            "Delete" to AppPalette.Rose
+        )
+        NotificationKind.TRAVEL -> listOf(
+            "Mark Read" to MaterialTheme.colorScheme.onSurface,
+            "Remind 2h" to AppPalette.Sky,
+            "Delete" to AppPalette.Rose
+        )
+        else -> listOf(
+            "Mark Read" to MaterialTheme.colorScheme.onSurface,
+            "Remind +1h" to AppPalette.Sky,
+            "Delete" to AppPalette.Rose
+        )
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Notifications,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(13.dp)
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = "PriSMS • now",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    onClick = onSendTest,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier.height(26.dp)
+                ) {
+                    Text("Test alert", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            shape = RoundedCornerShape(5.dp),
+                            color = accent.copy(alpha = 0.18f)
+                        ) {
+                            Text(
+                                text = summary.badgeLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.5.sp,
+                                    letterSpacing = 0.6.sp
+                                ),
+                                fontWeight = FontWeight.Bold,
+                                color = accent,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            text = summary.senderLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text(
+                            text = summary.headline,
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontFamily = if (summary.isMonospaceHeadline) FontFamily.Monospace else FontFamily.SansSerif,
+                                letterSpacing = if (summary.isMonospaceHeadline) 1.5.sp else 0.sp,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (!summary.headlineSuffix.isNullOrBlank()) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = summary.headlineSuffix,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = if (highlightSuffix) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(bottom = 2.dp)
+                            )
+                        }
+                    }
+                }
+                if (inlinePreviewIcons.isNotEmpty()) {
+                    Spacer(Modifier.width(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        inlinePreviewIcons.forEach { (iconVec, tintColor) ->
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(tintColor.copy(alpha = 0.18f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = iconVec,
+                                    contentDescription = null,
+                                    tint = tintColor,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (summary.detailRows.isNotEmpty()) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 7.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    summary.detailRows.take(3).forEach { (label, value) ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.width(64.dp),
+                                maxLines = 1
+                            )
+                            Text(
+                                text = value,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(5.dp))
+            Text(
+                text = "Tap to view full SMS",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(9.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                bottomPills.forEach { entry ->
+                    if (entry != null) {
+                        val (label, fgColor) = entry
+                        val bgTint = if (label == "Mark Read") {
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+                        } else {
+                            fgColor.copy(alpha = 0.18f)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(bgTint),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = fgColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+

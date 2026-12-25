@@ -1,11 +1,13 @@
 package com.fortytwoquirks.prisms
 
 import com.fortytwoquirks.prisms.domain.AvatarLabelHelper
+import com.fortytwoquirks.prisms.domain.NotificationKind
 import com.fortytwoquirks.prisms.domain.OtpExtractor
 import com.fortytwoquirks.prisms.domain.ReminderType
 import com.fortytwoquirks.prisms.domain.SmartReminderParser
 import com.fortytwoquirks.prisms.domain.SmsCategory
 import com.fortytwoquirks.prisms.domain.SmsClassifier
+import com.fortytwoquirks.prisms.domain.TransactionSummaryExtractor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -202,5 +204,278 @@ class SmsDomainTests {
         assertFalse(SmsClassifier.isPhoneNumberSender("1409123456"))
         assertFalse(SmsClassifier.isPhoneNumberSender("+911409123456"))
         assertFalse(SmsClassifier.isPhoneNumberSender(""))
+    }
+
+    @Test
+    fun transactionSummary_extractsOtpWithPurposeValidityAndPaymentInfo() {
+        val loginOtp = TransactionSummaryExtractor.extract(
+            address = "VK-HDFCBK-S",
+            displayName = "VK-HDFCBK-S",
+            body = "Your OTP for HDFC Bank NetBanking login is 482913. Do not share this OTP with anyone. Valid for 10 mins.",
+            category = SmsCategory.TRANSACTIONS,
+            otpCode = "482913",
+            referenceTimeMillis = refMillis,
+            zoneId = zone
+        )
+        assertNotNull(loginOtp)
+        assertEquals(NotificationKind.OTP, loginOtp!!.kind)
+        assertEquals("OTP", loginOtp.badgeLabel)
+        assertEquals("HDFCBK", loginOtp.senderLabel)
+        assertEquals("482 913", loginOtp.headline)
+        assertEquals("Valid 10 min", loginOtp.headlineSuffix)
+        assertTrue(loginOtp.isMonospaceHeadline)
+        assertEquals("482913", loginOtp.primaryCopyValue)
+        assertEquals("OTP", loginOtp.primaryCopyLabel)
+        assertFalse(loginOtp.detailRows.any { it.first == "Expires" })
+        assertFalse(loginOtp.subtitle.contains("Do not share", ignoreCase = true))
+
+        val paymentOtp = TransactionSummaryExtractor.extract(
+            address = "AD-HDFCBK-S",
+            displayName = "AD-HDFCBK-S",
+            body = "773109 is your OTP for transaction of INR 2,450.00 at Zomato on HDFC Card XX4321. Never share.",
+            category = SmsCategory.TRANSACTIONS,
+            otpCode = "773109",
+            referenceTimeMillis = refMillis,
+            zoneId = zone
+        )
+        assertNotNull(paymentOtp)
+        assertEquals("773 109", paymentOtp!!.headline)
+        assertTrue(paymentOtp.detailRows.any { it.first == "Amount" && it.second == "₹2,450.00" })
+        assertTrue(paymentOtp.detailRows.any { it.first == "Merchant" && it.second == "Zomato" })
+        assertTrue(paymentOtp.detailRows.any { it.first == "Card" && it.second.contains("4321") })
+    }
+
+    @Test
+    fun transactionSummary_extractsDebitCreditRefundPaidAndCardSpent() {
+        val debit = TransactionSummaryExtractor.extract(
+            address = "AD-ICICIB-T",
+            displayName = "AD-ICICIB-T",
+            body = "INR 2,450.00 debited from A/C XX9012 via UPI to Zomato on 23-12-26. Avl Bal: INR 48,120.50. Not you? Call 18002586161.",
+            category = SmsCategory.TRANSACTIONS,
+            otpCode = null,
+            referenceTimeMillis = refMillis,
+            zoneId = zone
+        )
+        assertNotNull(debit)
+        assertEquals(NotificationKind.DEBIT, debit!!.kind)
+        assertEquals("DEBIT", debit.badgeLabel)
+        assertEquals("₹2,450.00", debit.headline)
+        assertEquals("debited", debit.headlineSuffix)
+        assertTrue(debit.subtitle.contains("Zomato"))
+        assertTrue(debit.subtitle.contains("UPI"))
+        assertTrue(debit.detailRows.any { it.first == "Balance" && it.second == "₹48,120.50" })
+        assertEquals("2450.00", debit.primaryCopyValue)
+        assertEquals("Amount", debit.primaryCopyLabel)
+        assertFalse(debit.fallbackText.contains("18002586161"))
+
+        val creditCardSpent = TransactionSummaryExtractor.extract(
+            address = "VK-HDFCBK-T",
+            displayName = "VK-HDFCBK-T",
+            body = "Your Credit Card XX4321 has been used for Rs. 1,299.00 at SWIGGY*ORDER on 25-12-26. Avl Lmt: Rs. 1,42,000.",
+            category = SmsCategory.TRANSACTIONS,
+            otpCode = null,
+            referenceTimeMillis = refMillis,
+            zoneId = zone
+        )
+        assertNotNull(creditCardSpent)
+        assertEquals(NotificationKind.DEBIT, creditCardSpent!!.kind)
+        assertEquals("DEBIT", creditCardSpent.badgeLabel)
+        assertEquals("₹1,299.00", creditCardSpent.headline)
+        assertTrue(creditCardSpent.detailRows.any { it.first == "Limit" && it.second == "₹1,42,000" })
+
+        val credit = TransactionSummaryExtractor.extract(
+            address = "VK-HDFCBK-T",
+            displayName = "VK-HDFCBK-T",
+            body = "Alert: Your A/c XX1234 is credited with INR 85,000.00 on 25-Dec-26 by NEFT from ACME Corp. Avl Bal INR 1,12,450.00.",
+            category = SmsCategory.TRANSACTIONS,
+            otpCode = null,
+            referenceTimeMillis = refMillis,
+            zoneId = zone
+        )
+        assertNotNull(credit)
+        assertEquals(NotificationKind.CREDIT, credit!!.kind)
+        assertEquals("CREDIT", credit.badgeLabel)
+        assertEquals("₹85,000.00", credit.headline)
+        assertTrue(credit.detailRows.any { it.first == "From" && it.second.contains("ACME Corp") })
+        assertTrue(credit.detailRows.any { it.first == "Balance" && it.second == "₹1,12,450.00" })
+
+        val refund = TransactionSummaryExtractor.extract(
+            address = "AD-HDFCBK-T",
+            displayName = "AD-HDFCBK-T",
+            body = "Rs. 549.00 refunded to your HDFC Card XX4321 by Amazon. Ref 123456.",
+            category = SmsCategory.TRANSACTIONS,
+            otpCode = null,
+            referenceTimeMillis = refMillis,
+            zoneId = zone
+        )
+        assertNotNull(refund)
+        assertEquals(NotificationKind.CREDIT, refund!!.kind)
+        assertEquals("REFUND", refund.badgeLabel)
+        assertEquals("₹549.00", refund.headline)
+
+        val billPaid = TransactionSummaryExtractor.extract(
+            address = "AD-HDFCBK-T",
+            displayName = "AD-HDFCBK-T",
+            body = "Payment of Rs. 1,178 is received towards your Credit Card XX4321.",
+            category = SmsCategory.TRANSACTIONS,
+            otpCode = null,
+            referenceTimeMillis = refMillis,
+            zoneId = zone
+        )
+        assertNotNull(billPaid)
+        assertEquals("PAID", billPaid!!.badgeLabel)
+        assertEquals("₹1,178", billPaid.headline)
+    }
+
+    @Test
+    fun transactionSummary_extractsBalancesAndMultipleCurrencies() {
+        val bal1 = TransactionSummaryExtractor.extract(
+            address = "AD-ICICIB-S",
+            displayName = "AD-ICICIB-S",
+            body = "Your A/c XX4321 balance as on 25-Dec-26 is Rs. 48,120.50. Download app to view statement.",
+            category = SmsCategory.TRANSACTIONS,
+            otpCode = null,
+            referenceTimeMillis = refMillis,
+            zoneId = zone
+        )
+        assertNotNull(bal1)
+        assertEquals(NotificationKind.BALANCE, bal1!!.kind)
+        assertEquals("₹48,120.50", bal1.headline)
+        assertTrue(bal1.subtitle.contains("••4321"))
+        assertFalse(bal1.fallbackText.contains("Download app", ignoreCase = true))
+
+        val bal2 = TransactionSummaryExtractor.extract(
+            address = "VK-HDFCBK-S",
+            displayName = "VK-HDFCBK-S",
+            body = "Available balance in your HDFC Bank A/c XX1234 is INR 1,24,500.00.",
+            category = SmsCategory.TRANSACTIONS,
+            otpCode = null,
+            referenceTimeMillis = refMillis,
+            zoneId = zone
+        )
+        assertNotNull(bal2)
+        assertEquals(NotificationKind.BALANCE, bal2!!.kind)
+        assertEquals("₹1,24,500.00", bal2.headline)
+
+        val usdDebit = TransactionSummaryExtractor.extract(
+            address = "CHASE",
+            displayName = "CHASE",
+            body = "USD 49.99 spent on Card XX1001 at Netflix.",
+            category = SmsCategory.TRANSACTIONS,
+            otpCode = null,
+            referenceTimeMillis = refMillis,
+            zoneId = zone
+        )
+        assertNotNull(usdDebit)
+        assertEquals("$49.99", usdDebit!!.headline)
+    }
+
+    @Test
+    fun transactionSummary_extractsBillsTravelMoviesDeliveryAndReminders() {
+        val bill = TransactionSummaryExtractor.extract(
+            address = "JM-AIRTEL-S",
+            displayName = "JM-AIRTEL-S",
+            body = "Your Airtel broadband bill of Rs. 1,178 is due on 05 Jan 2027. Pay before due date.",
+            category = SmsCategory.TRANSACTIONS,
+            otpCode = null,
+            referenceTimeMillis = refMillis,
+            zoneId = zone
+        )
+        assertNotNull(bill)
+        assertEquals(NotificationKind.BILL_DUE, bill!!.kind)
+        assertEquals("₹1,178", bill.headline)
+        assertTrue(bill.headlineSuffix!!.contains("05 Jan"))
+        assertFalse(bill.headlineSuffix!!.contains("9:00"))
+
+        val train = TransactionSummaryExtractor.extract(
+            address = "AX-IRCTCI-T",
+            displayName = "AX-IRCTCI-T",
+            body = "PNR 4521897634 Train No 12952 confirmed for 29 Dec 2026 at 16:55 from MMCT to NDLS. Coach B4 Seat 22.",
+            category = SmsCategory.TRANSACTIONS,
+            otpCode = null,
+            referenceTimeMillis = refMillis,
+            zoneId = zone
+        )
+        assertNotNull(train)
+        assertEquals(NotificationKind.TRAVEL, train!!.kind)
+        assertEquals("TRAIN", train.badgeLabel)
+        assertEquals("MMCT → NDLS", train.headline)
+        assertTrue(train.detailRows.any { it.first == "PNR" && it.second == "4521897634" })
+        assertTrue(train.detailRows.any { it.first == "Seat" && it.second.contains("Coach B4") })
+        assertEquals("4521897634", train.primaryCopyValue)
+        assertEquals("PNR", train.primaryCopyLabel)
+        assertNotNull(train.eventStartMillis)
+        assertEquals("Train 12952: MMCT → NDLS", train.eventTitle)
+        assertEquals("MMCT → NDLS", train.eventLocation)
+
+        val movie = TransactionSummaryExtractor.extract(
+            address = "BG-BMSHOW-S",
+            displayName = "BG-BMSHOW-S",
+            body = "Movie ticket confirmed! BookMyShow showtime on 27 Dec at 07:30 PM, PVR Orion Mall, Seat F12.",
+            category = SmsCategory.TRANSACTIONS,
+            otpCode = null,
+            referenceTimeMillis = refMillis,
+            zoneId = zone
+        )
+        assertNotNull(movie)
+        assertEquals(NotificationKind.MOVIE, movie!!.kind)
+        assertEquals("PVR Orion Mall", movie.headline)
+        assertTrue(movie.detailRows.any { it.first == "Seat" && it.second == "Seat F12" })
+
+        val delivery = TransactionSummaryExtractor.extract(
+            address = "VM-AMAZON-S",
+            displayName = "VM-AMAZON-S",
+            body = "Your package is out for delivery today by 6 PM.",
+            category = SmsCategory.TRANSACTIONS,
+            otpCode = null,
+            referenceTimeMillis = refMillis,
+            zoneId = zone
+        )
+        assertNotNull(delivery)
+        assertEquals(NotificationKind.DELIVERY, delivery!!.kind)
+        assertEquals("Out for delivery", delivery.headline)
+
+        val reminder = TransactionSummaryExtractor.fromReminder(
+            title = "AIRTEL bill due (₹1,178)",
+            details = "Your Airtel broadband bill of Rs. 1,178 is due on 05 Jan 2027.",
+            type = ReminderType.BILL,
+            dueAtMillis = refMillis + 86_400_000L,
+            amountText = "₹1,178",
+            referenceCode = null,
+            sourceAddress = "JM-AIRTEL-S",
+            zoneId = zone
+        )
+        assertEquals(NotificationKind.BILL_DUE, reminder.kind)
+        assertEquals("BILL DUE", reminder.badgeLabel)
+        assertEquals("₹1,178", reminder.headline)
+        assertEquals("AIRTEL", reminder.senderLabel)
+    }
+
+    @Test
+    fun transactionSummary_skipsPromotionsAndPersonalAndPreservesContacts() {
+        val promo = TransactionSummaryExtractor.extract(
+            address = "AD-SHOP-P",
+            displayName = "AD-SHOP-P",
+            body = "MEGA SALE! Win Rs. 5,000 cashback credited if you shop now at https://example.com",
+            category = SmsCategory.PROMOTIONS,
+            otpCode = null,
+            referenceTimeMillis = refMillis,
+            zoneId = zone
+        )
+        assertNull(promo)
+
+        val personal = TransactionSummaryExtractor.extract(
+            address = "+91 98200 11223",
+            displayName = "Rahul",
+            body = "Hey, I sent you Rs. 500 earlier.",
+            category = SmsCategory.PERSONAL,
+            otpCode = null,
+            referenceTimeMillis = refMillis,
+            zoneId = zone
+        )
+        assertNull(personal)
+
+        assertEquals("Rahul", TransactionSummaryExtractor.cleanSenderLabel("Rahul", "+91 98200 11223"))
+        assertEquals("HDFCBK", TransactionSummaryExtractor.cleanSenderLabel("VK-HDFCBK-S", "VK-HDFCBK-S"))
     }
 }

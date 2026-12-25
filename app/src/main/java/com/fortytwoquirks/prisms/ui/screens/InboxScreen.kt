@@ -46,6 +46,7 @@ import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -99,6 +100,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 @Composable
 fun InboxScreen(
     threads: List<SmsThreadSummary>,
+    isLoading: Boolean = false,
     archivedThreadIds: Set<Long>,
     pendingDeletedThreadIds: Set<Long>,
     leftSwipeAction: SwipeAction,
@@ -419,15 +421,27 @@ fun InboxScreen(
                     }
 
                     if (filteredThreads.isEmpty()) {
-                        EmptyStateCard(
-                            icon = Icons.Outlined.Inbox,
-                            title = "No messages in ${pageFilter.label}",
-                            subtitle = when {
-                                pageFilter == InboxFilter.STARRED -> "Star important texts inside any conversation to keep them right here."
-                                unreadOnly -> "You're all caught up on unread messages in ${pageFilter.label}."
-                                else -> "Swipe from either edge to switch tabs, or adjust swipe actions in Settings."
+                        if (isLoading) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(28.dp),
+                                    strokeWidth = 2.5.dp
+                                )
                             }
-                        )
+                        } else {
+                            EmptyStateCard(
+                                icon = Icons.Outlined.Inbox,
+                                title = "No messages in ${pageFilter.label}",
+                                subtitle = when {
+                                    pageFilter == InboxFilter.STARRED -> "Star important texts inside any conversation to keep them right here."
+                                    unreadOnly -> "You're all caught up on unread messages in ${pageFilter.label}."
+                                    else -> "Swipe from either edge to switch tabs, or adjust swipe actions in Settings."
+                                }
+                            )
+                        }
                     } else {
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),

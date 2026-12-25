@@ -71,7 +71,9 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                     NotificationHelper.showReminderNotification(
                         context = context,
                         reminder = reminder,
-                        enabled = settings.notificationPrefs.notifyReminders
+                        enabled = settings.notificationPrefs.notifyReminders,
+                        smartNotifications = settings.notificationPrefs.smartNotifications,
+                        use24Hour = NotificationHelper.resolveUse24Hour(context, settings.timeFormat)
                     )
                 }
             } finally {

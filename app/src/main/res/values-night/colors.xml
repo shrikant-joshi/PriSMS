@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark notification shade palette -->
+    <color name="notif_text_primary">#F8FAFC</color>
+    <color name="notif_text_muted">#CBD5E1</color>
+    <color name="notif_text_subtle">#94A3B8</color>
+    <color name="notif_divider">#29FFFFFF</color>
+
+    <!-- Semantic badge pill backgrounds & crisp pastel foregrounds -->
+    <color name="notif_sky_bg">#2E0EA5E9</color>
+    <color name="notif_sky_fg">#7DD3FC</color>
+
+    <color name="notif_rose_bg">#2EF43F5E</color>
+    <color name="notif_rose_fg">#FDA4AF</color>
+
+    <color name="notif_emerald_bg">#2E10B981</color>
+    <color name="notif_emerald_fg">#6EE7B7</color>
+
+    <color name="notif_teal_bg">#2E14B8A6</color>
+    <color name="notif_teal_fg">#5EEAD4</color>
+
+    <color name="notif_amber_bg">#2EF59E0B</color>
+    <color name="notif_amber_fg">#FCD34D</color>
+
+    <color name="notif_violet_bg">#2E8B5CF6</color>
+    <color name="notif_violet_fg">#C4B5FD</color>
+
+    <color name="notif_slate_bg">#2E94A3B8</color>
+    <color name="notif_slate_fg">#E2E8F0</color>
+</resources>

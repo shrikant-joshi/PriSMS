@@ -88,6 +88,8 @@ data class NotificationPreferences(
     val notifyPromotions: Boolean = false,
     val notifyReminders: Boolean = true,
     val notifyScheduledStatus: Boolean = true,
+    // Smart rich card formatting for transactional SMS & reminders
+    val smartNotifications: Boolean = true,
     // Action button toggles inside notifications
     val actionCopyOtp: Boolean = true,
     val actionDeleteOtp: Boolean = true,
