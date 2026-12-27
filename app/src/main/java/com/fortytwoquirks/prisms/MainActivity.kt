@@ -87,6 +87,7 @@ import com.fortytwoquirks.prisms.ui.InboxFilter
 import com.fortytwoquirks.prisms.ui.MainViewModel
 import com.fortytwoquirks.prisms.ui.components.LocalUse24HourFormat
 import com.fortytwoquirks.prisms.ui.screens.AboutScreen
+import com.fortytwoquirks.prisms.ui.screens.ComposeScreen
 import com.fortytwoquirks.prisms.ui.screens.InboxScreen
 import com.fortytwoquirks.prisms.ui.screens.RemindersScreen
 import com.fortytwoquirks.prisms.ui.screens.ScheduledScreen
@@ -122,6 +123,13 @@ class MainActivity : ComponentActivity() {
             val scheduledSms by viewModel.scheduledSms.collectAsState()
             val blockedSenders by viewModel.blockedSenders.collectAsState()
             val openThreadId by viewModel.openThreadId.collectAsState()
+            val openThreadAddress by viewModel.openThreadAddress.collectAsState()
+            val openThreadDisplayName by viewModel.openThreadDisplayName.collectAsState()
+            val threadInitialDraft by viewModel.threadInitialDraft.collectAsState()
+            val isComposing by viewModel.isComposing.collectAsState()
+            val composeInitialAddress by viewModel.composeInitialAddress.collectAsState()
+            val composeInitialDraft by viewModel.composeInitialDraft.collectAsState()
+            val contactSuggestions by viewModel.contactSuggestions.collectAsState()
             val highlightedSmsId by viewModel.highlightedSmsId.collectAsState()
             val isDefaultSms by viewModel.isDefaultSms.collectAsState()
             val hasSmsPermission by viewModel.hasSmsPermission.collectAsState()
@@ -221,7 +229,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            BackHandler(enabled = openThreadId != null || activeTab != AppTab.INBOX) {
+            BackHandler(enabled = openThreadId != null || isComposing || activeTab != AppTab.INBOX) {
                 viewModel.navigateBack()
             }
 
@@ -238,11 +246,12 @@ class MainActivity : ComponentActivity() {
             ) {
                 CompositionLocalProvider(LocalUse24HourFormat provides use24Hour) {
                 val isSubScreen = activeTab == AppTab.SETTINGS || activeTab == AppTab.ABOUT
+                val isFullScreenOverlay = openThreadId != null || isComposing
                 Scaffold(
                     containerColor = MaterialTheme.colorScheme.background,
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     topBar = {
-                        if (openThreadId == null) {
+                        if (!isFullScreenOverlay) {
                             Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
                                 Column(
                                     modifier = Modifier
@@ -276,7 +285,7 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     bottomBar = {
-                        if (openThreadId == null && !isSubScreen) {
+                        if (!isFullScreenOverlay && !isSubScreen) {
                             if (settings.swapMenuBars) {
                                 ActionsBottomBar(
                                     selected = activeTab,
@@ -299,8 +308,8 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(
-                                top = if (openThreadId == null) padding.calculateTopPadding() else 0.dp,
-                                bottom = padding.calculateBottomPadding()
+                                top = if (!isFullScreenOverlay) padding.calculateTopPadding() else 0.dp,
+                                bottom = if (!isFullScreenOverlay) padding.calculateBottomPadding() else 0.dp
                             )
                     ) {
                         val threadId = openThreadId
@@ -311,10 +320,15 @@ class MainActivity : ComponentActivity() {
                             ThreadScreen(
                                 threadId = threadId,
                                 messages = threadMessages,
+                                fallbackAddress = openThreadAddress,
+                                fallbackDisplayName = openThreadDisplayName,
+                                initialDraft = threadInitialDraft,
+                                onInitialDraftConsumed = { viewModel.clearThreadInitialDraft() },
                                 highlightedSmsId = highlightedSmsId,
                                 onHighlightConsumed = { viewModel.clearHighlightedSms() },
                                 onBack = { viewModel.closeThread() },
                                 onSend = { tId, addr, body -> viewModel.sendMessage(tId, addr, body) },
+                                onRetryFailedMessage = { viewModel.retryFailedSms(it) },
                                 onScheduleSend = { addr, name, body, atMs ->
                                     viewModel.scheduleSms(addr, name, body, atMs)
                                 },
@@ -329,6 +343,27 @@ class MainActivity : ComponentActivity() {
                                     viewModel.addReminder(title, details, type, dueAt, smsId, addr)
                                 },
                                 onCopyToast = { viewModel.emit(it) }
+                            )
+                        } else if (isComposing) {
+                            ComposeScreen(
+                                threads = threads,
+                                contactSuggestions = contactSuggestions,
+                                signatureEnabled = settings.signatureEnabled,
+                                signatureText = settings.signatureText,
+                                initialAddress = composeInitialAddress,
+                                initialDraft = composeInitialDraft,
+                                onSearchContacts = { viewModel.searchContacts(it) },
+                                onOpenExistingThread = { id, draft ->
+                                    viewModel.openExistingThreadFromCompose(id, draft)
+                                },
+                                onSendNew = { addr, name, body ->
+                                    viewModel.sendFromCompose(addr, name, body)
+                                },
+                                onScheduleNew = { addr, name, body, atMs ->
+                                    viewModel.scheduleSms(addr, name, body, atMs)
+                                    viewModel.closeCompose()
+                                },
+                                onBack = { viewModel.closeCompose() }
                             )
                         } else {
                             when (activeTab) {
@@ -350,7 +385,7 @@ class MainActivity : ComponentActivity() {
                                     onToggleUnread = { viewModel.toggleUnreadOnly() },
                                     onSearchChange = { viewModel.updateSearchQuery(it) },
                                     onOpenThread = { viewModel.openThread(it) },
-                                    onNewMessage = { viewModel.openOrCreateThreadByAddress(it) },
+                                    onNewMessage = { viewModel.startCompose() },
                                     onCopyOtp = { otp -> viewModel.emit("Copied OTP $otp") },
                                     onDeleteThread = { viewModel.deleteThread(it) },
                                     onDeleteThreads = { viewModel.deleteThreads(it) },
@@ -463,11 +498,27 @@ class MainActivity : ComponentActivity() {
             viewModel.selectTab(AppTab.REMINDERS)
             return
         }
-        val scheme = intent.data?.scheme
+        val scheme = intent.data?.scheme?.lowercase()
         if (scheme in setOf("sms", "smsto", "mms", "mmsto")) {
-            val addr = intent.data?.schemeSpecificPart?.substringBefore('?').orEmpty()
-            if (addr.isNotBlank()) {
-                viewModel.openOrCreateThreadByAddress(addr)
+            val ssp = intent.data?.schemeSpecificPart.orEmpty()
+            val addr = ssp.substringBefore('?').trim()
+            val query = ssp.substringAfter('?', "")
+            val bodyFromUri = query.split('&')
+                .mapNotNull { part ->
+                    val eq = part.indexOf('=')
+                    if (eq <= 0) null
+                    else {
+                        val k = part.substring(0, eq).lowercase()
+                        val v = android.net.Uri.decode(part.substring(eq + 1))
+                        if (k == "body") v else null
+                    }
+                }.firstOrNull()
+            val bodyExtra = intent.getStringExtra("sms_body")
+                ?: intent.getStringExtra(Intent.EXTRA_TEXT)
+                ?: bodyFromUri
+                ?: ""
+            if (addr.isNotBlank() || bodyExtra.isNotBlank()) {
+                viewModel.openOrCreateThreadByAddress(addr, bodyExtra)
             }
         }
     }

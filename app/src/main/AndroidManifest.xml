@@ -119,6 +119,15 @@
             </intent-filter>
         </receiver>
 
+        <!-- Real SMS sent/failed callback receiver from SmsManager -->
+        <receiver
+            android:name=".receiver.SmsSentStatusReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.fortytwoquirks.prisms.ACTION_SMS_SENT" />
+            </intent-filter>
+        </receiver>
+
         <!-- Scheduled SMS Alarm Receiver -->
         <receiver
             android:name=".receiver.ScheduledSmsReceiver"

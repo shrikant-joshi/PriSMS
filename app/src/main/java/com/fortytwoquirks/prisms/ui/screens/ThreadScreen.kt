@@ -14,14 +14,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -73,8 +77,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.fortytwoquirks.prisms.domain.ReminderType
+import com.fortytwoquirks.prisms.domain.SmsAddressHelper
 import com.fortytwoquirks.prisms.domain.SmsCategory
 import com.fortytwoquirks.prisms.domain.SmsMessageModel
+import com.fortytwoquirks.prisms.domain.SmsSendStatus
 import com.fortytwoquirks.prisms.ui.components.categoryColor
 import com.fortytwoquirks.prisms.ui.components.copyToClipboard
 import com.fortytwoquirks.prisms.ui.components.formatFullDateTime
@@ -87,10 +93,15 @@ import java.util.concurrent.TimeUnit
 fun ThreadScreen(
     threadId: Long,
     messages: List<SmsMessageModel>,
+    fallbackAddress: String = "",
+    fallbackDisplayName: String? = null,
+    initialDraft: String = "",
+    onInitialDraftConsumed: () -> Unit = {},
     highlightedSmsId: Long? = null,
     onHighlightConsumed: () -> Unit = {},
     onBack: () -> Unit,
     onSend: (threadId: Long, address: String, body: String) -> Unit,
+    onRetryFailedMessage: (SmsMessageModel) -> Unit = {},
     onScheduleSend: (address: String, name: String, body: String, atMillis: Long) -> Unit,
     onToggleStar: (Long) -> Unit,
     onToggleStarMessages: (Set<Long>) -> Unit,
@@ -130,11 +141,21 @@ fun ThreadScreen(
     }
 
     val first = sortedMessages.lastOrNull()
-    val address = first?.address ?: "Unknown"
-    val displayName = first?.displayName ?: address
+    val address = first?.address?.takeIf { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }
+        ?: fallbackAddress.trim()
+    val displayName = first?.displayName?.takeIf { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }
+        ?: fallbackDisplayName?.takeIf { it.isNotBlank() }
+        ?: address.ifBlank { "Conversation" }
     val currentCategory = first?.category ?: SmsCategory.PERSONAL
+    val canSendToAddress = SmsAddressHelper.isValidSendAddress(address)
 
-    var draft by remember { mutableStateOf("") }
+    var draft by remember(threadId) { mutableStateOf("") }
+    LaunchedEffect(threadId, initialDraft) {
+        if (initialDraft.isNotBlank()) {
+            draft = initialDraft
+            onInitialDraftConsumed()
+        }
+    }
     var menuExpanded by remember { mutableStateOf(false) }
     var categoryMenuExpanded by remember { mutableStateOf(false) }
     var selectedMessage by remember { mutableStateOf<SmsMessageModel?>(null) }
@@ -152,7 +173,6 @@ fun ThreadScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        modifier = Modifier.imePadding(),
         topBar = {
             if (selectionMode) {
                 TopAppBar(
@@ -302,24 +322,30 @@ fun ThreadScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
-                        onClick = { if (draft.isNotBlank()) showScheduleDialog = true },
-                        enabled = draft.isNotBlank()
+                        onClick = { if (draft.isNotBlank() && canSendToAddress) showScheduleDialog = true },
+                        enabled = draft.isNotBlank() && canSendToAddress
                     ) {
                         Icon(
                             Icons.Default.Schedule,
                             contentDescription = "Schedule SMS",
-                            tint = if (draft.isNotBlank()) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = if (draft.isNotBlank() && canSendToAddress) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                         )
                     }
                     OutlinedTextField(
                         value = draft,
                         onValueChange = { draft = it },
-                        placeholder = { Text("Text message") },
+                        placeholder = {
+                            Text(
+                                if (canSendToAddress) "Text message" else "Replies unavailable for this sender"
+                            )
+                        },
+                        enabled = canSendToAddress,
                         maxLines = 4,
                         shape = RoundedCornerShape(22.dp),
                         modifier = Modifier.weight(1f)
@@ -327,18 +353,18 @@ fun ThreadScreen(
                     Spacer(Modifier.width(6.dp))
                     IconButton(
                         onClick = {
-                            if (draft.isNotBlank()) {
+                            if (draft.isNotBlank() && canSendToAddress) {
                                 onSend(threadId, address, draft)
                                 draft = ""
                             }
                         },
-                        enabled = draft.isNotBlank()
+                        enabled = draft.isNotBlank() && canSendToAddress
                     ) {
                         Icon(
                             Icons.AutoMirrored.Filled.Send,
                             contentDescription = "Send",
-                            tint = if (draft.isNotBlank()) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = if (draft.isNotBlank() && canSendToAddress) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                         )
                     }
                 }
@@ -374,7 +400,8 @@ fun ThreadScreen(
                     onCopyOtp = { otp ->
                         copyToClipboard(context, "OTP", otp)
                         onCopyToast("Copied OTP $otp")
-                    }
+                    },
+                    onRetry = { onRetryFailedMessage(msg) }
                 )
             }
         }
@@ -601,7 +628,8 @@ private fun MessageBubble(
     isHighlighted: Boolean = false,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
-    onCopyOtp: (String) -> Unit
+    onCopyOtp: (String) -> Unit,
+    onRetry: () -> Unit = {}
 ) {
     val isIncoming = msg.isIncoming
     val baseBubbleColor = when {
@@ -744,6 +772,29 @@ private fun MessageBubble(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (!msg.isIncoming) {
+                when (msg.sendStatus) {
+                    SmsSendStatus.SENDING -> {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "• Sending…",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    SmsSendStatus.FAILED -> {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "• Not sent · Tap to retry",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.clickable(onClick = onRetry)
+                        )
+                    }
+                    SmsSendStatus.NORMAL -> Unit
+                }
+            }
         }
     }
 }

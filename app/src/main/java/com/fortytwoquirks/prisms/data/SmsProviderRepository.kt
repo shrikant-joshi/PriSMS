@@ -1,16 +1,21 @@
 package com.fortytwoquirks.prisms.data
 
 import android.Manifest
+import android.app.PendingIntent
 import android.app.role.RoleManager
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.ContactsContract
 import android.provider.Telephony
 import android.telephony.SmsManager
+import android.telephony.SubscriptionManager
 import androidx.core.content.ContextCompat
+import com.fortytwoquirks.prisms.domain.SmsAddressHelper
+import com.fortytwoquirks.prisms.receiver.SmsSentStatusReceiver
 
 data class RawSms(
     val id: Long,
@@ -19,7 +24,13 @@ data class RawSms(
     val body: String,
     val timestamp: Long,
     val isIncoming: Boolean,
-    val isRead: Boolean
+    val isRead: Boolean,
+    val smsType: Int = Telephony.Sms.MESSAGE_TYPE_INBOX
+)
+
+data class ContactSuggestion(
+    val name: String,
+    val phoneNumber: String
 )
 
 class SmsProviderRepository(private val context: Context) {
@@ -84,7 +95,8 @@ class SmsProviderRepository(private val context: Context) {
                         body = cursor.getString(bodyCol).orEmpty(),
                         timestamp = cursor.getLong(dateCol),
                         isIncoming = type == Telephony.Sms.MESSAGE_TYPE_INBOX,
-                        isRead = cursor.getInt(readCol) == 1
+                        isRead = cursor.getInt(readCol) == 1,
+                        smsType = type
                     )
                 }
             }
@@ -108,7 +120,16 @@ class SmsProviderRepository(private val context: Context) {
         }.getOrNull()
     }
 
-    fun insertSentSms(address: String, body: String, timestampMillis: Long): Long? {
+    fun insertSentSms(address: String, body: String, timestampMillis: Long): Long? =
+        insertOutgoingSms(address, body, timestampMillis, Telephony.Sms.MESSAGE_TYPE_SENT)
+
+    fun insertOutgoingSms(
+        address: String,
+        body: String,
+        timestampMillis: Long,
+        type: Int,
+        threadId: Long? = null
+    ): Long? {
         if (!isDefaultSmsApp()) return null
         return runCatching {
             val values = ContentValues().apply {
@@ -117,11 +138,47 @@ class SmsProviderRepository(private val context: Context) {
                 put(Telephony.Sms.DATE, timestampMillis)
                 put(Telephony.Sms.READ, 1)
                 put(Telephony.Sms.SEEN, 1)
-                put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_SENT)
+                put(Telephony.Sms.TYPE, type)
+                if (threadId != null && threadId > 0L) {
+                    put(Telephony.Sms.THREAD_ID, threadId)
+                }
             }
-            val uri: Uri? = context.contentResolver.insert(Telephony.Sms.Sent.CONTENT_URI, values)
+            val targetUri = when (type) {
+                Telephony.Sms.MESSAGE_TYPE_OUTBOX -> Telephony.Sms.Outbox.CONTENT_URI
+                Telephony.Sms.MESSAGE_TYPE_FAILED -> Telephony.Sms.CONTENT_URI
+                else -> Telephony.Sms.Sent.CONTENT_URI
+            }
+            val uri: Uri? = context.contentResolver.insert(targetUri, values)
             uri?.lastPathSegment?.toLongOrNull()
         }.getOrNull()
+    }
+
+    fun updateSmsType(smsId: Long, type: Int, onlyIfCurrentType: Int? = null): Boolean {
+        if (!isDefaultSmsApp() || smsId <= 0L) return false
+        return runCatching {
+            val values = ContentValues().apply {
+                put(Telephony.Sms.TYPE, type)
+                put(Telephony.Sms.READ, 1)
+                put(Telephony.Sms.SEEN, 1)
+            }
+            val where = if (onlyIfCurrentType != null) {
+                "${Telephony.Sms._ID} = ? AND ${Telephony.Sms.TYPE} = ?"
+            } else {
+                "${Telephony.Sms._ID} = ?"
+            }
+            val args = if (onlyIfCurrentType != null) {
+                arrayOf(smsId.toString(), onlyIfCurrentType.toString())
+            } else {
+                arrayOf(smsId.toString())
+            }
+            val updated = context.contentResolver.update(
+                Telephony.Sms.CONTENT_URI,
+                values,
+                where,
+                args
+            )
+            updated > 0
+        }.getOrDefault(false)
     }
 
     fun deleteSms(smsId: Long): Boolean {
@@ -182,31 +239,84 @@ class SmsProviderRepository(private val context: Context) {
         }.getOrDefault(false)
     }
 
-    fun sendSms(address: String, body: String): Result<Unit> {
+    private fun resolveSmsManager(): SmsManager {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val base = context.getSystemService(SmsManager::class.java)
+            val defaultSubId = SubscriptionManager.getDefaultSmsSubscriptionId()
+            if (defaultSubId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+                runCatching { base.createForSubscriptionId(defaultSubId) }.getOrElse { base }
+            } else {
+                base
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            SmsManager.getDefault()
+        }
+    }
+
+    /**
+     * Validates the destination strictly, pre-inserts an OUTBOX row (when default SMS app),
+     * dispatches via SmsManager with real PendingIntent sent callbacks, and marks FAILED
+     * immediately if the call throws synchronously.
+     *
+     * Returns the inserted/resolved threadId on success so callers can jump straight into it.
+     */
+    fun sendSms(address: String, body: String): Result<Long> {
+        val trimmedBody = body.trim()
+        if (trimmedBody.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Message cannot be empty"))
+        }
+        if (!SmsAddressHelper.isValidSendAddress(address)) {
+            return Result.failure(IllegalArgumentException("Invalid recipient phone number: \"$address\""))
+        }
         if (!hasSendSmsPermission()) {
             return Result.failure(SecurityException("SEND_SMS permission not granted"))
         }
-        return runCatching {
-            val manager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                context.getSystemService(SmsManager::class.java)
-            } else {
-                @Suppress("DEPRECATION")
-                SmsManager.getDefault()
+
+        val cleanAddress = SmsAddressHelper.sanitizeForSend(address)
+        val threadId = getOrCreateThreadId(cleanAddress)
+        val timestamp = System.currentTimeMillis()
+        val insertedSmsId = insertOutgoingSms(
+            address = cleanAddress,
+            body = trimmedBody,
+            timestampMillis = timestamp,
+            type = Telephony.Sms.MESSAGE_TYPE_OUTBOX,
+            threadId = threadId
+        )
+
+        return try {
+            val manager = resolveSmsManager()
+            val parts = manager.divideMessage(trimmedBody)
+            val baseReqCode = ((insertedSmsId ?: timestamp) and 0x0FFFFFFF).toInt()
+            val sentIntents = ArrayList<PendingIntent>(parts.size)
+            for (i in parts.indices) {
+                val sentIntent = Intent(context, SmsSentStatusReceiver::class.java).apply {
+                    action = SmsSentStatusReceiver.ACTION_SMS_SENT
+                    putExtra(SmsSentStatusReceiver.EXTRA_SMS_ID, insertedSmsId ?: -1L)
+                    putExtra(SmsSentStatusReceiver.EXTRA_ADDRESS, cleanAddress)
+                    putExtra(SmsSentStatusReceiver.EXTRA_PART_INDEX, i)
+                    putExtra(SmsSentStatusReceiver.EXTRA_PART_COUNT, parts.size)
+                }
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                sentIntents += PendingIntent.getBroadcast(context, baseReqCode + i, sentIntent, flags)
             }
-            val parts = manager.divideMessage(body)
+
             if (parts.size > 1) {
-                manager.sendMultipartTextMessage(address, null, parts, null, null)
+                manager.sendMultipartTextMessage(cleanAddress, null, parts, sentIntents, null)
             } else {
-                manager.sendTextMessage(address, null, body, null, null)
+                manager.sendTextMessage(cleanAddress, null, trimmedBody, sentIntents.first(), null)
             }
-            insertSentSms(address, body, System.currentTimeMillis())
-            Unit
+            Result.success(threadId)
+        } catch (err: Exception) {
+            if (insertedSmsId != null) {
+                updateSmsType(insertedSmsId, Telephony.Sms.MESSAGE_TYPE_FAILED)
+            }
+            Result.failure(err)
         }
     }
 
     fun resolveContactName(address: String): String? {
         if (!hasContactsPermission() || address.isBlank()) return null
-        // Skip alphanumeric shortcodes like VM-HDFCBK
         if (address.any { it.isLetter() }) return null
         return runCatching {
             val uri = Uri.withAppendedPath(
@@ -225,11 +335,62 @@ class SmsProviderRepository(private val context: Context) {
         }.getOrNull()
     }
 
+    fun searchContacts(query: String, limit: Int = 20): List<ContactSuggestion> {
+        if (!hasContactsPermission()) return emptyList()
+        val trimmed = query.trim()
+        val results = mutableListOf<ContactSuggestion>()
+        val seenKeys = mutableSetOf<String>()
+
+        val projection = arrayOf(
+            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+            ContactsContract.CommonDataKinds.Phone.NUMBER
+        )
+        val selection: String?
+        val selectionArgs: Array<String>?
+        if (trimmed.isNotEmpty()) {
+            selection = "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ? OR ${ContactsContract.CommonDataKinds.Phone.NUMBER} LIKE ?"
+            selectionArgs = arrayOf("%$trimmed%", "%$trimmed%")
+        } else {
+            selection = null
+            selectionArgs = null
+        }
+
+        runCatching {
+            context.contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                projection,
+                selection,
+                selectionArgs,
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
+            )?.use { cursor ->
+                val nameCol = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                val numCol = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                while (cursor.moveToNext() && results.size < limit) {
+                    val name = cursor.getString(nameCol).orEmpty().trim()
+                    val num = cursor.getString(numCol).orEmpty().trim()
+                    if (num.isBlank()) continue
+                    val matchKey = SmsAddressHelper.normalizeForMatch(num)
+                    if (matchKey.isEmpty() || !seenKeys.add(matchKey)) continue
+                    results += ContactSuggestion(
+                        name = name.ifBlank { num },
+                        phoneNumber = num
+                    )
+                }
+            }
+        }
+        return results
+    }
+
     fun getOrCreateThreadId(address: String): Long {
+        val clean = if (SmsAddressHelper.isValidSendAddress(address)) {
+            SmsAddressHelper.sanitizeForSend(address)
+        } else {
+            address.trim()
+        }
         return runCatching {
-            Telephony.Threads.getOrCreateThreadId(context, address)
+            Telephony.Threads.getOrCreateThreadId(context, clean)
         }.getOrElse {
-            address.lowercase().hashCode().toLong() and 0x7FFFFFFF
+            clean.lowercase().hashCode().toLong() and 0x7FFFFFFF
         }
     }
 }

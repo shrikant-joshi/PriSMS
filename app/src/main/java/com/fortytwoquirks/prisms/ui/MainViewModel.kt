@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.fortytwoquirks.prisms.data.BackupManager
+import com.fortytwoquirks.prisms.data.ContactSuggestion
 import com.fortytwoquirks.prisms.data.SmsRepository
 import com.fortytwoquirks.prisms.data.local.AppSettings
 import com.fortytwoquirks.prisms.data.local.ReminderEntity
@@ -19,6 +20,7 @@ import com.fortytwoquirks.prisms.domain.LaunchFolder
 import com.fortytwoquirks.prisms.domain.NotificationPreferences
 import com.fortytwoquirks.prisms.domain.ReminderType
 import com.fortytwoquirks.prisms.domain.SignatureFormatter
+import com.fortytwoquirks.prisms.domain.SmsAddressHelper
 import com.fortytwoquirks.prisms.domain.SmsCategory
 import com.fortytwoquirks.prisms.domain.SmsMessageModel
 import com.fortytwoquirks.prisms.domain.SmsThreadSummary
@@ -110,6 +112,27 @@ class MainViewModel(
 
     private val _openThreadId = MutableStateFlow<Long?>(null)
     val openThreadId: StateFlow<Long?> = _openThreadId.asStateFlow()
+
+    private val _openThreadAddress = MutableStateFlow("")
+    val openThreadAddress: StateFlow<String> = _openThreadAddress.asStateFlow()
+
+    private val _openThreadDisplayName = MutableStateFlow<String?>(null)
+    val openThreadDisplayName: StateFlow<String?> = _openThreadDisplayName.asStateFlow()
+
+    private val _threadInitialDraft = MutableStateFlow("")
+    val threadInitialDraft: StateFlow<String> = _threadInitialDraft.asStateFlow()
+
+    private val _isComposing = MutableStateFlow(false)
+    val isComposing: StateFlow<Boolean> = _isComposing.asStateFlow()
+
+    private val _composeInitialAddress = MutableStateFlow("")
+    val composeInitialAddress: StateFlow<String> = _composeInitialAddress.asStateFlow()
+
+    private val _composeInitialDraft = MutableStateFlow("")
+    val composeInitialDraft: StateFlow<String> = _composeInitialDraft.asStateFlow()
+
+    private val _contactSuggestions = MutableStateFlow<List<ContactSuggestion>>(emptyList())
+    val contactSuggestions: StateFlow<List<ContactSuggestion>> = _contactSuggestions.asStateFlow()
 
     private val _highlightedSmsId = MutableStateFlow<Long?>(null)
     val highlightedSmsId: StateFlow<Long?> = _highlightedSmsId.asStateFlow()
@@ -212,8 +235,11 @@ class MainViewModel(
 
     fun navigateBack(): Boolean {
         if (_openThreadId.value != null) {
-            _openThreadId.value = null
-            _highlightedSmsId.value = null
+            closeThread()
+            return true
+        }
+        if (_isComposing.value) {
+            closeCompose()
             return true
         }
         if (tabHistory.isNotEmpty()) {
@@ -243,8 +269,19 @@ class MainViewModel(
         _searchQuery.value = query
     }
 
-    fun openThread(threadId: Long, highlightSmsId: Long? = null) {
+    fun openThread(
+        threadId: Long,
+        highlightSmsId: Long? = null,
+        fallbackAddress: String = "",
+        fallbackDisplayName: String? = null,
+        initialDraft: String = ""
+    ) {
+        val existingSummary = threads.value.firstOrNull { it.threadId == threadId }
+        _openThreadAddress.value = fallbackAddress.ifBlank { existingSummary?.address.orEmpty() }
+        _openThreadDisplayName.value = fallbackDisplayName ?: existingSummary?.displayName
+        _threadInitialDraft.value = initialDraft
         _highlightedSmsId.value = highlightSmsId
+        _isComposing.value = false
         _openThreadId.value = threadId
         viewModelScope.launch {
             repository.markThreadRead(threadId)
@@ -255,13 +292,48 @@ class MainViewModel(
         _highlightedSmsId.value = null
     }
 
+    fun clearThreadInitialDraft() {
+        _threadInitialDraft.value = ""
+    }
+
+    fun startCompose(initialAddress: String = "", initialDraft: String = "") {
+        _openThreadId.value = null
+        _highlightedSmsId.value = null
+        _composeInitialAddress.value = initialAddress
+        _composeInitialDraft.value = initialDraft
+        _isComposing.value = true
+        searchContacts(initialAddress)
+    }
+
+    fun closeCompose() {
+        _isComposing.value = false
+        _composeInitialAddress.value = ""
+        _composeInitialDraft.value = ""
+    }
+
+    private var contactSearchJob: Job? = null
+
+    fun searchContacts(query: String) {
+        contactSearchJob?.cancel()
+        contactSearchJob = viewModelScope.launch {
+            _contactSuggestions.value = repository.searchContactSuggestions(query, limit = 20)
+        }
+    }
+
+    fun openExistingThreadFromCompose(threadId: Long, draft: String) {
+        _isComposing.value = false
+        _composeInitialAddress.value = ""
+        _composeInitialDraft.value = ""
+        openThread(threadId, initialDraft = draft)
+    }
+
     /**
      * Resolves a notification tap to the exact thread and SMS bubble, even on a cold launch
      * when the SMS provider flow has not finished its initial emission yet.
      */
     fun openThreadFromNotification(threadId: Long, smsId: Long, address: String) {
         if (threadId > 0) {
-            openThread(threadId, highlightSmsId = smsId.takeIf { it > 0 })
+            openThread(threadId, highlightSmsId = smsId.takeIf { it > 0 }, fallbackAddress = address)
             return
         }
         val normalizedTarget = address.takeIf { it.isNotBlank() }?.let { repository.normalizeAddress(it) }
@@ -277,15 +349,15 @@ class MainViewModel(
                 }
             }
             if (msgById != null) {
-                openThread(msgById.threadId, highlightSmsId = msgById.id)
+                openThread(msgById.threadId, highlightSmsId = msgById.id, fallbackAddress = msgById.address, fallbackDisplayName = msgById.displayName)
                 return@launch
             }
             if (!normalizedTarget.isNullOrBlank()) {
                 val msgByAddr = loadedMessages
-                    .filter { repository.normalizeAddress(it.address) == normalizedTarget }
+                    .filter { SmsAddressHelper.sameRecipient(it.address, address) }
                     .maxByOrNull { it.timestamp }
                 if (msgByAddr != null) {
-                    openThread(msgByAddr.threadId, highlightSmsId = msgByAddr.id)
+                    openThread(msgByAddr.threadId, highlightSmsId = msgByAddr.id, fallbackAddress = msgByAddr.address, fallbackDisplayName = msgByAddr.displayName)
                     return@launch
                 }
             }
@@ -294,16 +366,17 @@ class MainViewModel(
         }
     }
 
-    fun openOrCreateThreadByAddress(address: String) {
-        val existing = threads.value.firstOrNull {
-            repository.normalizeAddress(it.address) == repository.normalizeAddress(address)
+    fun openOrCreateThreadByAddress(address: String, prefillDraft: String = "") {
+        val trimmed = address.trim()
+        val existing = if (trimmed.isNotEmpty()) {
+            threads.value.firstOrNull { SmsAddressHelper.sameRecipient(it.address, trimmed) }
+        } else {
+            null
         }
         if (existing != null) {
-            openThread(existing.threadId)
+            openThread(existing.threadId, initialDraft = prefillDraft)
         } else {
-            val threadId = repository.provider.getOrCreateThreadId(address)
-            _highlightedSmsId.value = null
-            _openThreadId.value = threadId
+            startCompose(initialAddress = trimmed, initialDraft = prefillDraft)
         }
     }
 
@@ -316,13 +389,13 @@ class MainViewModel(
             }
         }
         if (msgById != null) {
-            openThread(msgById.threadId, highlightSmsId = msgById.id)
+            openThread(msgById.threadId, highlightSmsId = msgById.id, fallbackAddress = msgById.address, fallbackDisplayName = msgById.displayName)
             return true
         }
 
         if (!normalizedTarget.isNullOrBlank()) {
             val existingThread = threads.value.firstOrNull {
-                repository.normalizeAddress(it.address) == normalizedTarget
+                SmsAddressHelper.sameRecipient(it.address, reminder.sourceAddress)
             }
             if (existingThread != null) {
                 openThread(existingThread.threadId)
@@ -334,6 +407,9 @@ class MainViewModel(
 
     fun closeThread() {
         _openThreadId.value = null
+        _openThreadAddress.value = ""
+        _openThreadDisplayName.value = null
+        _threadInitialDraft.value = ""
         _highlightedSmsId.value = null
     }
 
@@ -530,27 +606,94 @@ class MainViewModel(
 
     fun sendMessage(threadId: Long, address: String, body: String) {
         val trimmed = body.trim()
-        if (trimmed.isEmpty() || address.isBlank()) return
+        if (trimmed.isEmpty()) {
+            emit("Write a message before sending")
+            return
+        }
+        if (!SmsAddressHelper.isValidSendAddress(address)) {
+            emit("Invalid recipient phone number")
+            return
+        }
         viewModelScope.launch {
             val s = repository.settingsStore.getSnapshot()
             val finalBody = SignatureFormatter.appendIfEnabled(trimmed, s.signatureEnabled, s.signatureText)
             val result = repository.sendOrSimulateReply(threadId, address, finalBody)
-            if (result.isSuccess) {
-                emit(if (_hasSmsPermission.value) "Message sent" else "Saved to demo thread (grant SMS permission to send live)")
-            } else {
-                emit(result.exceptionOrNull()?.message ?: "Failed to send SMS")
+            result.onSuccess {
+                if (!repository.provider.hasReadSmsPermission()) {
+                    emit("Saved to demo thread (grant SMS permission to send live)")
+                } else {
+                    emit("Sending…")
+                }
+            }.onFailure { err ->
+                emit(err.message ?: "Failed to send SMS")
+            }
+        }
+    }
+
+    fun sendFromCompose(address: String, displayName: String, body: String) {
+        val trimmed = body.trim()
+        if (trimmed.isEmpty()) {
+            emit("Write a message before sending")
+            return
+        }
+        if (!SmsAddressHelper.isValidSendAddress(address)) {
+            emit("Enter a valid phone number")
+            return
+        }
+        viewModelScope.launch {
+            val s = repository.settingsStore.getSnapshot()
+            val finalBody = SignatureFormatter.appendIfEnabled(trimmed, s.signatureEnabled, s.signatureText)
+            val existing = threads.value.firstOrNull { SmsAddressHelper.sameRecipient(it.address, address) }
+            val targetAddress = existing?.address ?: SmsAddressHelper.sanitizeForSend(address)
+            val targetThreadId = existing?.threadId ?: -1L
+            val result = repository.sendOrSimulateReply(targetThreadId, targetAddress, finalBody)
+            result.onSuccess { resolvedThreadId ->
+                closeCompose()
+                openThread(
+                    threadId = resolvedThreadId,
+                    fallbackAddress = targetAddress,
+                    fallbackDisplayName = existing?.displayName ?: displayName.ifBlank { targetAddress }
+                )
+                if (!repository.provider.hasReadSmsPermission()) {
+                    emit("Saved to demo thread (grant SMS permission to send live)")
+                } else {
+                    emit("Sending…")
+                }
+            }.onFailure { err ->
+                // Stay in Compose so the user never loses their message!
+                emit(err.message ?: "Failed to send SMS")
+            }
+        }
+    }
+
+    fun retryFailedSms(msg: SmsMessageModel) {
+        viewModelScope.launch {
+            val result = repository.sendOrSimulateReply(msg.threadId, msg.address, msg.body)
+            result.onSuccess {
+                repository.deleteSms(msg.id)
+                emit("Retrying send…")
+            }.onFailure { err ->
+                emit(err.message ?: "Failed to retry SMS")
             }
         }
     }
 
     fun scheduleSms(address: String, name: String, body: String, scheduledAtMillis: Long) {
-        if (address.isBlank() || body.isBlank()) return
+        if (body.isBlank()) {
+            emit("Write a message before scheduling")
+            return
+        }
+        if (!SmsAddressHelper.isValidSendAddress(address)) {
+            emit("Enter a valid phone number before scheduling")
+            return
+        }
+        val cleanAddress = SmsAddressHelper.sanitizeForSend(address)
         viewModelScope.launch {
             val s = repository.settingsStore.getSnapshot()
             val finalBody = SignatureFormatter.appendIfEnabled(body, s.signatureEnabled, s.signatureText)
-            val saved = repository.addScheduledSms(address, name, finalBody, scheduledAtMillis)
+            val saved = repository.addScheduledSms(cleanAddress, name.ifBlank { cleanAddress }, finalBody, scheduledAtMillis)
             AlarmScheduler.scheduleSms(appContext, saved)
-            emit("Scheduled message for $address")
+            emit("Scheduled message for $cleanAddress")
         }
     }
 

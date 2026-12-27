@@ -112,6 +112,12 @@ object SignatureFormatter {
     }
 }
 
+enum class SmsSendStatus {
+    NORMAL,
+    SENDING,
+    FAILED
+}
+
 data class SmsMessageModel(
     val id: Long,
     val threadId: Long,
@@ -125,7 +131,8 @@ data class SmsMessageModel(
     val isStarred: Boolean = false,
     val isOtp: Boolean = false,
     val otpCode: String? = null,
-    val reminderType: ReminderType? = null
+    val reminderType: ReminderType? = null,
+    val sendStatus: SmsSendStatus = SmsSendStatus.NORMAL
 )
 
 data class SmsThreadSummary(

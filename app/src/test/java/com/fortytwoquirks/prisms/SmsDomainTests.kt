@@ -5,6 +5,7 @@ import com.fortytwoquirks.prisms.domain.NotificationKind
 import com.fortytwoquirks.prisms.domain.OtpExtractor
 import com.fortytwoquirks.prisms.domain.ReminderType
 import com.fortytwoquirks.prisms.domain.SmartReminderParser
+import com.fortytwoquirks.prisms.domain.SmsAddressHelper
 import com.fortytwoquirks.prisms.domain.SmsCategory
 import com.fortytwoquirks.prisms.domain.SmsClassifier
 import com.fortytwoquirks.prisms.domain.TransactionSummaryExtractor
@@ -477,5 +478,49 @@ class SmsDomainTests {
 
         assertEquals("Rahul", TransactionSummaryExtractor.cleanSenderLabel("Rahul", "+91 98200 11223"))
         assertEquals("HDFCBK", TransactionSummaryExtractor.cleanSenderLabel("VK-HDFCBK-S", "VK-HDFCBK-S"))
+    }
+
+    @Test
+    fun smsAddressHelper_matchesEquivalentPhoneNumbersAndHeaders() {
+        assertTrue(SmsAddressHelper.sameRecipient("+91 98200 11223", "9820011223"))
+        assertTrue(SmsAddressHelper.sameRecipient("09820011223", "98200-11223"))
+        assertTrue(SmsAddressHelper.sameRecipient("(982) 001-1223", "+919820011223"))
+        assertTrue(SmsAddressHelper.sameRecipient("VK-HDFCBK-S", "vk-hdfcbk-s"))
+        assertFalse(SmsAddressHelper.sameRecipient("+91 98200 11223", "+91 98200 11224"))
+        assertFalse(SmsAddressHelper.sameRecipient("", "9820011223"))
+    }
+
+    @Test
+    fun smsAddressHelper_validatesAndSanitizesSendableRecipients() {
+        assertTrue(SmsAddressHelper.isValidSendAddress("+91 98200 11223"))
+        assertTrue(SmsAddressHelper.isValidSendAddress("(982) 001-1223"))
+        assertTrue(SmsAddressHelper.isValidSendAddress("121"))
+        assertTrue(SmsAddressHelper.isValidSendAddress("1909"))
+        assertTrue(SmsAddressHelper.isValidSendAddress("56161"))
+
+        assertFalse(SmsAddressHelper.isValidSendAddress(""))
+        assertFalse(SmsAddressHelper.isValidSendAddress("   "))
+        assertFalse(SmsAddressHelper.isValidSendAddress("Unknown"))
+        assertFalse(SmsAddressHelper.isValidSendAddress("unknown"))
+        assertFalse(SmsAddressHelper.isValidSendAddress("HDFCBK"))
+        assertFalse(SmsAddressHelper.isValidSendAddress("AD-HDFCBK-S"))
+        assertFalse(SmsAddressHelper.isValidSendAddress("abc"))
+        assertFalse(SmsAddressHelper.isValidSendAddress("+1+23456"))
+        assertFalse(SmsAddressHelper.isValidSendAddress("12"))
+        assertFalse(SmsAddressHelper.isValidSendAddress("1234567890123456"))
+
+        assertEquals("+919820011223", SmsAddressHelper.sanitizeForSend("+91 (982) 001-1223"))
+        assertEquals("56161", SmsAddressHelper.sanitizeForSend(" 56161 "))
+    }
+
+    @Test
+    fun smsAddressHelper_estimatesGsm7AndUnicodeSegments() {
+        assertEquals(Triple(0, 160, 1), SmsAddressHelper.estimateSmsSegments(""))
+        assertEquals(Triple(160, 160, 1), SmsAddressHelper.estimateSmsSegments("a".repeat(160)))
+        assertEquals(Triple(161, 306, 2), SmsAddressHelper.estimateSmsSegments("a".repeat(161)))
+        assertEquals(Triple(307, 459, 3), SmsAddressHelper.estimateSmsSegments("a".repeat(307)))
+
+        assertEquals(Triple(70, 70, 1), SmsAddressHelper.estimateSmsSegments("नमस्ते".repeat(11) + "अआइई"))
+        assertEquals(Triple(71, 134, 2), SmsAddressHelper.estimateSmsSegments("अ".repeat(71)))
     }
 }

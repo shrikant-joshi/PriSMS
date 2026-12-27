@@ -1,6 +1,7 @@
 package com.fortytwoquirks.prisms.data
 
 import android.content.Context
+import android.provider.Telephony
 import com.fortytwoquirks.prisms.data.local.AppDatabase
 import com.fortytwoquirks.prisms.data.local.DemoMessageEntity
 import com.fortytwoquirks.prisms.data.local.MessageMetaEntity
@@ -10,9 +11,11 @@ import com.fortytwoquirks.prisms.data.local.ScheduledSmsStatus
 import com.fortytwoquirks.prisms.data.local.SenderRuleEntity
 import com.fortytwoquirks.prisms.data.local.SettingsStore
 import com.fortytwoquirks.prisms.domain.ReminderType
+import com.fortytwoquirks.prisms.domain.SmsAddressHelper
 import com.fortytwoquirks.prisms.domain.SmsCategory
 import com.fortytwoquirks.prisms.domain.SmsClassifier
 import com.fortytwoquirks.prisms.domain.SmsMessageModel
+import com.fortytwoquirks.prisms.domain.SmsSendStatus
 import com.fortytwoquirks.prisms.domain.SmsThreadSummary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -321,26 +324,43 @@ class SmsRepository(
         triggerRefresh()
     }
 
-    suspend fun sendOrSimulateReply(threadId: Long, address: String, body: String): Result<Unit> =
+    suspend fun sendOrSimulateReply(threadId: Long, address: String, body: String): Result<Long> =
         withContext(Dispatchers.IO) {
+            if (!SmsAddressHelper.isValidSendAddress(address)) {
+                return@withContext Result.failure(IllegalArgumentException("Enter a valid phone number"))
+            }
+            val cleanBody = body.trim()
+            if (cleanBody.isEmpty()) {
+                return@withContext Result.failure(IllegalArgumentException("Message cannot be empty"))
+            }
             if (provider.hasSendSmsPermission()) {
-                val res = provider.sendSms(address, body)
+                val res = provider.sendSms(address, cleanBody)
                 triggerRefresh()
                 res
-            } else {
+            } else if (!provider.hasReadSmsPermission()) {
+                // Demo mode only (before READ_SMS is granted)
+                val cleanAddr = SmsAddressHelper.sanitizeForSend(address)
+                val resolvedThreadId = if (threadId > 0L) threadId else provider.getOrCreateThreadId(cleanAddr)
                 db.demoMessageDao().insert(
                     DemoMessageEntity(
-                        threadId = threadId,
-                        address = address,
-                        body = body,
+                        threadId = resolvedThreadId,
+                        address = cleanAddr,
+                        body = cleanBody,
                         timestamp = System.currentTimeMillis(),
                         isIncoming = false,
                         isRead = true
                     )
                 )
                 triggerRefresh()
-                Result.success(Unit)
+                Result.success(resolvedThreadId)
+            } else {
+                Result.failure(SecurityException("SMS send permission is required. Enable it in App info → Permissions."))
             }
+        }
+
+    suspend fun searchContactSuggestions(query: String, limit: Int = 20): List<ContactSuggestion> =
+        withContext(Dispatchers.IO) {
+            provider.searchContacts(query, limit)
         }
 
     suspend fun addReminder(
@@ -458,6 +478,13 @@ class SmsRepository(
                 isBlocked = rule?.isBlocked == true,
                 manualOverride = rule?.categoryOverride
             )
+            val sendStatus = when {
+                raw.isIncoming -> SmsSendStatus.NORMAL
+                raw.smsType == Telephony.Sms.MESSAGE_TYPE_OUTBOX ||
+                    raw.smsType == Telephony.Sms.MESSAGE_TYPE_QUEUED -> SmsSendStatus.SENDING
+                raw.smsType == Telephony.Sms.MESSAGE_TYPE_FAILED -> SmsSendStatus.FAILED
+                else -> SmsSendStatus.NORMAL
+            }
             SmsMessageModel(
                 id = raw.id,
                 threadId = raw.threadId,
@@ -471,7 +498,8 @@ class SmsRepository(
                 isStarred = meta?.isStarred == true,
                 isOtp = meta?.isOtp == true || result.isOtp,
                 otpCode = meta?.otpCode ?: result.otpCode,
-                reminderType = result.parsedReminder?.type
+                reminderType = result.parsedReminder?.type,
+                sendStatus = sendStatus
             )
         }
     }

@@ -116,7 +116,7 @@ fun InboxScreen(
     onToggleUnread: () -> Unit,
     onSearchChange: (String) -> Unit,
     onOpenThread: (Long) -> Unit,
-    onNewMessage: (address: String) -> Unit,
+    onNewMessage: () -> Unit,
     onCopyOtp: (String) -> Unit,
     onDeleteThread: (Long) -> Unit,
     onDeleteThreads: (Set<Long>) -> Unit,
@@ -129,7 +129,6 @@ fun InboxScreen(
     onRequestDefaultSms: () -> Unit
 ) {
     var searchExpanded by remember { mutableStateOf(false) }
-    var showNewDialog by remember { mutableStateOf(false) }
     var categoryPickerThread by remember { mutableStateOf<SmsThreadSummary?>(null) }
     var confirmDeleteThread by remember { mutableStateOf<SmsThreadSummary?>(null) }
     var confirmBulkDelete by remember { mutableStateOf(false) }
@@ -206,7 +205,7 @@ fun InboxScreen(
         containerColor = MaterialTheme.colorScheme.background,
         floatingActionButton = {
             FloatingActionButton(
-                onClick = { showNewDialog = true },
+                onClick = onNewMessage,
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary
             ) {
@@ -668,37 +667,6 @@ fun InboxScreen(
                 }
             }
         }
-    }
-
-    if (showNewDialog) {
-        var recipient by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showNewDialog = false },
-            title = { Text("New Message") },
-            text = {
-                OutlinedTextField(
-                    value = recipient,
-                    onValueChange = { recipient = it },
-                    label = { Text("Phone number") },
-                    placeholder = { Text("+91 98765 43210") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (recipient.isNotBlank()) {
-                            showNewDialog = false
-                            onNewMessage(recipient.trim())
-                        }
-                    }
-                ) { Text("Start Chat") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showNewDialog = false }) { Text("Cancel") }
-            }
-        )
     }
 
     categoryPickerThread?.let { target ->
