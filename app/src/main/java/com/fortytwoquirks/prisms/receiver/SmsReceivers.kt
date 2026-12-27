@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.IBinder
 import android.provider.Telephony
+import android.telephony.SubscriptionManager
 import com.fortytwoquirks.prisms.data.SmsRepository
 import com.fortytwoquirks.prisms.data.local.MessageMetaEntity
 import com.fortytwoquirks.prisms.data.local.ReminderEntity
@@ -15,6 +16,14 @@ import com.fortytwoquirks.prisms.worker.AlarmScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+
+private fun extractSubscriptionId(intent: Intent): Int? {
+    val subId = intent.getIntExtra("subscription", SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+        .takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID && it >= 0 }
+        ?: intent.getIntExtra(SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX, SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+            .takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID && it >= 0 }
+    return subId
+}
 
 /**
  * Primary receiver used when PriSMS IS the default SMS app.
@@ -28,11 +37,12 @@ class SmsDeliverReceiver : BroadcastReceiver() {
         val address = messages.first().originatingAddress.orEmpty().ifBlank { "Unknown" }
         val body = messages.joinToString(separator = "") { it.messageBody.orEmpty() }
         val timestamp = messages.first().timestampMillis.takeIf { it > 0 } ?: System.currentTimeMillis()
+        val subscriptionId = extractSubscriptionId(intent)
 
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                handleIncomingSms(context, address, body, timestamp, insertIntoProvider = true)
+                handleIncomingSms(context, address, body, timestamp, subscriptionId, insertIntoProvider = true)
             } finally {
                 pendingResult.finish()
             }
@@ -55,11 +65,12 @@ class SmsReceivedFallbackReceiver : BroadcastReceiver() {
         val address = messages.first().originatingAddress.orEmpty().ifBlank { "Unknown" }
         val body = messages.joinToString(separator = "") { it.messageBody.orEmpty() }
         val timestamp = messages.first().timestampMillis.takeIf { it > 0 } ?: System.currentTimeMillis()
+        val subscriptionId = extractSubscriptionId(intent)
 
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                handleIncomingSms(context, address, body, timestamp, insertIntoProvider = false)
+                handleIncomingSms(context, address, body, timestamp, subscriptionId, insertIntoProvider = false)
             } finally {
                 pendingResult.finish()
             }
@@ -72,6 +83,7 @@ private suspend fun handleIncomingSms(
     address: String,
     body: String,
     timestamp: Long,
+    subscriptionId: Int?,
     insertIntoProvider: Boolean
 ) {
     val repo = SmsRepository(context)
@@ -90,7 +102,7 @@ private suspend fun handleIncomingSms(
     )
 
     val smsId = if (insertIntoProvider) {
-        repo.provider.insertIncomingSms(address, body, timestamp) ?: timestamp
+        repo.provider.insertIncomingSms(address, body, timestamp, subscriptionId) ?: timestamp
     } else {
         timestamp
     }

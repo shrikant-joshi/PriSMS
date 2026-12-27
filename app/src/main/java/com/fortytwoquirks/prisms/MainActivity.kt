@@ -130,6 +130,8 @@ class MainActivity : ComponentActivity() {
             val composeInitialAddress by viewModel.composeInitialAddress.collectAsState()
             val composeInitialDraft by viewModel.composeInitialDraft.collectAsState()
             val contactSuggestions by viewModel.contactSuggestions.collectAsState()
+            val availableSims by viewModel.availableSims.collectAsState()
+            val defaultSmsSubId by viewModel.defaultSmsSubId.collectAsState()
             val highlightedSmsId by viewModel.highlightedSmsId.collectAsState()
             val isDefaultSms by viewModel.isDefaultSms.collectAsState()
             val hasSmsPermission by viewModel.hasSmsPermission.collectAsState()
@@ -166,7 +168,8 @@ class MainActivity : ComponentActivity() {
                     Manifest.permission.READ_SMS,
                     Manifest.permission.RECEIVE_SMS,
                     Manifest.permission.SEND_SMS,
-                    Manifest.permission.READ_CONTACTS
+                    Manifest.permission.READ_CONTACTS,
+                    Manifest.permission.READ_PHONE_STATE
                 )
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     perms += Manifest.permission.POST_NOTIFICATIONS
@@ -324,10 +327,17 @@ class MainActivity : ComponentActivity() {
                                 fallbackDisplayName = openThreadDisplayName,
                                 initialDraft = threadInitialDraft,
                                 onInitialDraftConsumed = { viewModel.clearThreadInitialDraft() },
+                                quickReplies = if (settings.notificationPrefs.actionQuickReplyPills) {
+                                    settings.quickReplyPills
+                                } else {
+                                    emptyList()
+                                },
+                                availableSims = availableSims,
+                                defaultSmsSubId = defaultSmsSubId,
                                 highlightedSmsId = highlightedSmsId,
                                 onHighlightConsumed = { viewModel.clearHighlightedSms() },
                                 onBack = { viewModel.closeThread() },
-                                onSend = { tId, addr, body -> viewModel.sendMessage(tId, addr, body) },
+                                onSend = { tId, addr, body, subId -> viewModel.sendMessage(tId, addr, body, subId) },
                                 onRetryFailedMessage = { viewModel.retryFailedSms(it) },
                                 onScheduleSend = { addr, name, body, atMs ->
                                     viewModel.scheduleSms(addr, name, body, atMs)
@@ -350,14 +360,16 @@ class MainActivity : ComponentActivity() {
                                 contactSuggestions = contactSuggestions,
                                 signatureEnabled = settings.signatureEnabled,
                                 signatureText = settings.signatureText,
+                                availableSims = availableSims,
+                                defaultSmsSubId = defaultSmsSubId,
                                 initialAddress = composeInitialAddress,
                                 initialDraft = composeInitialDraft,
                                 onSearchContacts = { viewModel.searchContacts(it) },
                                 onOpenExistingThread = { id, draft ->
                                     viewModel.openExistingThreadFromCompose(id, draft)
                                 },
-                                onSendNew = { addr, name, body ->
-                                    viewModel.sendFromCompose(addr, name, body)
+                                onSendNew = { addr, name, body, subId ->
+                                    viewModel.sendFromCompose(addr, name, body, subId)
                                 },
                                 onScheduleNew = { addr, name, body, atMs ->
                                     viewModel.scheduleSms(addr, name, body, atMs)

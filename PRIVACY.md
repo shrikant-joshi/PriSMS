@@ -28,6 +28,7 @@ PriSMS requests only the permissions required to operate as your Default SMS han
 | `SEND_SMS` | Send SMS replies, new messages, and user-scheduled messages. | **No** (sent only via your mobile carrier) |
 | `RECEIVE_MMS` / `RECEIVE_WAP_PUSH` | Required by Android to hold the Default SMS app role (`ROLE_SMS`). | **No** |
 | `READ_CONTACTS` | Resolve sender phone numbers to contact names and prioritize saved contacts as **Personal**. | **No** |
+| `READ_PHONE_STATE` | *(Optional)* Read active SIM slot labels and carrier names on dual-SIM phones so you can choose which SIM sends each SMS. PriSMS never reads or shares IMEI, phone numbers, or call logs. | **No** |
 | `POST_NOTIFICATIONS` | Display incoming SMS alerts, OTP actions, smart reminders, and scheduled message status notifications. | **No** |
 | `RECEIVE_BOOT_COMPLETED` | Restore your pending reminders and scheduled messages after a device restart. | **No** |
 | `SCHEDULE_EXACT_ALARM` | Trigger user-scheduled SMS messages and reminders at the exact time you choose. | **No** |

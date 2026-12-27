@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -51,6 +52,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -77,10 +79,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.fortytwoquirks.prisms.domain.ReminderType
+import com.fortytwoquirks.prisms.domain.SimSelectionHelper
+import com.fortytwoquirks.prisms.domain.SimSlotInfo
 import com.fortytwoquirks.prisms.domain.SmsAddressHelper
 import com.fortytwoquirks.prisms.domain.SmsCategory
 import com.fortytwoquirks.prisms.domain.SmsMessageModel
 import com.fortytwoquirks.prisms.domain.SmsSendStatus
+import com.fortytwoquirks.prisms.ui.components.SimSelectorChip
 import com.fortytwoquirks.prisms.ui.components.categoryColor
 import com.fortytwoquirks.prisms.ui.components.copyToClipboard
 import com.fortytwoquirks.prisms.ui.components.formatFullDateTime
@@ -97,10 +102,13 @@ fun ThreadScreen(
     fallbackDisplayName: String? = null,
     initialDraft: String = "",
     onInitialDraftConsumed: () -> Unit = {},
+    quickReplies: List<String> = emptyList(),
+    availableSims: List<SimSlotInfo> = emptyList(),
+    defaultSmsSubId: Int? = null,
     highlightedSmsId: Long? = null,
     onHighlightConsumed: () -> Unit = {},
     onBack: () -> Unit,
-    onSend: (threadId: Long, address: String, body: String) -> Unit,
+    onSend: (threadId: Long, address: String, body: String, subscriptionId: Int?) -> Unit,
     onRetryFailedMessage: (SmsMessageModel) -> Unit = {},
     onScheduleSend: (address: String, name: String, body: String, atMillis: Long) -> Unit,
     onToggleStar: (Long) -> Unit,
@@ -115,6 +123,26 @@ fun ThreadScreen(
 ) {
     val context = LocalContext.current
     val sortedMessages = remember(messages) { messages.sortedBy { it.timestamp } }
+    val simBySubId = remember(availableSims) { availableSims.associateBy { it.subscriptionId } }
+    val threadRecentSubIds = remember(sortedMessages) {
+        sortedMessages.asReversed().mapNotNull { it.subscriptionId }
+    }
+    var manualSubId by remember(threadId) { mutableStateOf<Int?>(null) }
+    val smartSuggestedSubId = remember(availableSims, threadRecentSubIds, defaultSmsSubId) {
+        SimSelectionHelper.resolveSmartSubscriptionId(
+            availableSims = availableSims,
+            threadRecentSubIds = threadRecentSubIds,
+            defaultSmsSubId = defaultSmsSubId
+        )
+    }
+    val effectiveSubId = remember(availableSims, threadRecentSubIds, defaultSmsSubId, manualSubId) {
+        SimSelectionHelper.resolveSmartSubscriptionId(
+            availableSims = availableSims,
+            threadRecentSubIds = threadRecentSubIds,
+            defaultSmsSubId = defaultSmsSubId,
+            manualOverrideSubId = manualSubId
+        )
+    }
     val listState = rememberLazyListState()
     var pulsedMessageId by remember(threadId) { mutableStateOf<Long?>(null) }
     var initialScrollDone by remember(threadId) { mutableStateOf(false) }
@@ -319,53 +347,104 @@ fun ThreadScreen(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(
-                        onClick = { if (draft.isNotBlank() && canSendToAddress) showScheduleDialog = true },
-                        enabled = draft.isNotBlank() && canSendToAddress
-                    ) {
-                        Icon(
-                            Icons.Default.Schedule,
-                            contentDescription = "Schedule SMS",
-                            tint = if (draft.isNotBlank() && canSendToAddress) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                        )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    val validQuickReplies = remember(quickReplies) {
+                        quickReplies.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
                     }
-                    OutlinedTextField(
-                        value = draft,
-                        onValueChange = { draft = it },
-                        placeholder = {
-                            Text(
-                                if (canSendToAddress) "Text message" else "Replies unavailable for this sender"
-                            )
-                        },
-                        enabled = canSendToAddress,
-                        maxLines = 4,
-                        shape = RoundedCornerShape(22.dp),
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    IconButton(
-                        onClick = {
-                            if (draft.isNotBlank() && canSendToAddress) {
-                                onSend(threadId, address, draft)
-                                draft = ""
+                    if (canSendToAddress && validQuickReplies.isNotEmpty()) {
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(validQuickReplies, key = { it }) { replyText ->
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                    ),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .clickable {
+                                            draft = if (draft.isBlank()) replyText
+                                            else "${draft.trimEnd()} $replyText"
+                                        }
+                                ) {
+                                    Text(
+                                        text = replyText,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                                    )
+                                }
                             }
-                        },
-                        enabled = draft.isNotBlank() && canSendToAddress
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "Send",
-                            tint = if (draft.isNotBlank() && canSendToAddress) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                        IconButton(
+                            onClick = { if (draft.isNotBlank() && canSendToAddress) showScheduleDialog = true },
+                            enabled = draft.isNotBlank() && canSendToAddress
+                        ) {
+                            Icon(
+                                Icons.Default.Schedule,
+                                contentDescription = "Schedule SMS",
+                                tint = if (draft.isNotBlank() && canSendToAddress) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                            )
+                        }
+                        OutlinedTextField(
+                            value = draft,
+                            onValueChange = { draft = it },
+                            placeholder = {
+                                Text(
+                                    if (canSendToAddress) "Text message" else "Replies unavailable for this sender"
+                                )
+                            },
+                            enabled = canSendToAddress,
+                            maxLines = 4,
+                            shape = RoundedCornerShape(22.dp),
+                            modifier = Modifier.weight(1f)
                         )
+                        Spacer(Modifier.width(6.dp))
+                        if (availableSims.size >= 2 && canSendToAddress) {
+                            SimSelectorChip(
+                                sims = availableSims,
+                                selectedSubId = effectiveSubId,
+                                smartSuggestedSubId = smartSuggestedSubId,
+                                onSelect = { manualSubId = it }
+                            )
+                            Spacer(Modifier.width(2.dp))
+                        }
+                        IconButton(
+                            onClick = {
+                                if (draft.isNotBlank() && canSendToAddress) {
+                                    onSend(threadId, address, draft, effectiveSubId)
+                                    draft = ""
+                                }
+                            },
+                            enabled = draft.isNotBlank() && canSendToAddress
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.Send,
+                                contentDescription = "Send",
+                                tint = if (draft.isNotBlank() && canSendToAddress) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                            )
+                        }
                     }
                 }
             }
@@ -381,10 +460,16 @@ fun ThreadScreen(
         ) {
             items(sortedMessages, key = { it.id }) { msg ->
                 val isSelected = msg.id in selectedMessageIds
+                val simLabel = if (availableSims.size >= 2) {
+                    msg.subscriptionId?.let { simBySubId[it] }?.let { "SIM ${it.slotIndex + 1}" }
+                } else {
+                    null
+                }
                 MessageBubble(
                     msg = msg,
                     isSelected = isSelected,
                     isHighlighted = msg.id == pulsedMessageId,
+                    simLabel = simLabel,
                     onTap = {
                         if (selectionMode) {
                             selectedMessageIds = if (isSelected) selectedMessageIds - msg.id
@@ -626,6 +711,7 @@ private fun MessageBubble(
     msg: SmsMessageModel,
     isSelected: Boolean,
     isHighlighted: Boolean = false,
+    simLabel: String? = null,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
     onCopyOtp: (String) -> Unit,
@@ -772,6 +858,14 @@ private fun MessageBubble(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (simLabel != null) {
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "• $simLabel",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                )
+            }
             if (!msg.isIncoming) {
                 when (msg.sendStatus) {
                     SmsSendStatus.SENDING -> {

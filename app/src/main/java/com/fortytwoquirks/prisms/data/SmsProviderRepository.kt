@@ -14,6 +14,7 @@ import android.provider.Telephony
 import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
 import androidx.core.content.ContextCompat
+import com.fortytwoquirks.prisms.domain.SimSlotInfo
 import com.fortytwoquirks.prisms.domain.SmsAddressHelper
 import com.fortytwoquirks.prisms.receiver.SmsSentStatusReceiver
 
@@ -25,7 +26,8 @@ data class RawSms(
     val timestamp: Long,
     val isIncoming: Boolean,
     val isRead: Boolean,
-    val smsType: Int = Telephony.Sms.MESSAGE_TYPE_INBOX
+    val smsType: Int = Telephony.Sms.MESSAGE_TYPE_INBOX,
+    val subscriptionId: Int? = null
 )
 
 data class ContactSuggestion(
@@ -43,6 +45,36 @@ class SmsProviderRepository(private val context: Context) {
 
     fun hasContactsPermission(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+
+    fun hasPhoneStatePermission(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
+
+    fun getDefaultSmsSubscriptionId(): Int? {
+        val subId = SubscriptionManager.getDefaultSmsSubscriptionId()
+        return subId.takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID && it >= 0 }
+    }
+
+    /**
+     * Lists active SIM subscriptions on the device (requires optional READ_PHONE_STATE).
+     * Returns an empty list gracefully if permission is denied or unavailable.
+     */
+    fun getActiveSimSlots(): List<SimSlotInfo> {
+        if (!hasPhoneStatePermission()) return emptyList()
+        return runCatching {
+            val sm = context.getSystemService(SubscriptionManager::class.java) ?: return emptyList()
+            @Suppress("MissingPermission")
+            val list = sm.activeSubscriptionInfoList.orEmpty()
+            list.map { info ->
+                SimSlotInfo(
+                    subscriptionId = info.subscriptionId,
+                    slotIndex = info.simSlotIndex,
+                    displayName = info.displayName?.toString().orEmpty(),
+                    carrierName = info.carrierName?.toString().orEmpty(),
+                    iconTint = info.iconTint
+                )
+            }.sortedBy { it.slotIndex }
+        }.getOrDefault(emptyList())
+    }
 
     fun isDefaultSmsApp(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -63,7 +95,8 @@ class SmsProviderRepository(private val context: Context) {
             Telephony.Sms.BODY,
             Telephony.Sms.DATE,
             Telephony.Sms.TYPE,
-            Telephony.Sms.READ
+            Telephony.Sms.READ,
+            Telephony.Sms.SUBSCRIPTION_ID
         )
         val sortOrder = if (limit != null) {
             "${Telephony.Sms.DATE} DESC LIMIT $limit"
@@ -85,9 +118,15 @@ class SmsProviderRepository(private val context: Context) {
                 val dateCol = cursor.getColumnIndexOrThrow(Telephony.Sms.DATE)
                 val typeCol = cursor.getColumnIndexOrThrow(Telephony.Sms.TYPE)
                 val readCol = cursor.getColumnIndexOrThrow(Telephony.Sms.READ)
+                val subCol = cursor.getColumnIndex(Telephony.Sms.SUBSCRIPTION_ID)
 
                 while (cursor.moveToNext()) {
                     val type = cursor.getInt(typeCol)
+                    val subId = if (subCol >= 0 && !cursor.isNull(subCol)) {
+                        cursor.getInt(subCol).takeIf { it >= 0 }
+                    } else {
+                        null
+                    }
                     result += RawSms(
                         id = cursor.getLong(idCol),
                         threadId = cursor.getLong(threadCol),
@@ -96,7 +135,8 @@ class SmsProviderRepository(private val context: Context) {
                         timestamp = cursor.getLong(dateCol),
                         isIncoming = type == Telephony.Sms.MESSAGE_TYPE_INBOX,
                         isRead = cursor.getInt(readCol) == 1,
-                        smsType = type
+                        smsType = type,
+                        subscriptionId = subId
                     )
                 }
             }
@@ -104,7 +144,12 @@ class SmsProviderRepository(private val context: Context) {
         return result
     }
 
-    fun insertIncomingSms(address: String, body: String, timestampMillis: Long): Long? {
+    fun insertIncomingSms(
+        address: String,
+        body: String,
+        timestampMillis: Long,
+        subscriptionId: Int? = null
+    ): Long? {
         if (!isDefaultSmsApp()) return null
         return runCatching {
             val values = ContentValues().apply {
@@ -114,21 +159,35 @@ class SmsProviderRepository(private val context: Context) {
                 put(Telephony.Sms.READ, 0)
                 put(Telephony.Sms.SEEN, 0)
                 put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX)
+                if (subscriptionId != null && subscriptionId >= 0) {
+                    put(Telephony.Sms.SUBSCRIPTION_ID, subscriptionId)
+                }
             }
             val uri: Uri? = context.contentResolver.insert(Telephony.Sms.Inbox.CONTENT_URI, values)
             uri?.lastPathSegment?.toLongOrNull()
         }.getOrNull()
     }
 
-    fun insertSentSms(address: String, body: String, timestampMillis: Long): Long? =
-        insertOutgoingSms(address, body, timestampMillis, Telephony.Sms.MESSAGE_TYPE_SENT)
+    fun insertSentSms(
+        address: String,
+        body: String,
+        timestampMillis: Long,
+        subscriptionId: Int? = null
+    ): Long? = insertOutgoingSms(
+        address = address,
+        body = body,
+        timestampMillis = timestampMillis,
+        type = Telephony.Sms.MESSAGE_TYPE_SENT,
+        subscriptionId = subscriptionId
+    )
 
     fun insertOutgoingSms(
         address: String,
         body: String,
         timestampMillis: Long,
         type: Int,
-        threadId: Long? = null
+        threadId: Long? = null,
+        subscriptionId: Int? = null
     ): Long? {
         if (!isDefaultSmsApp()) return null
         return runCatching {
@@ -141,6 +200,9 @@ class SmsProviderRepository(private val context: Context) {
                 put(Telephony.Sms.TYPE, type)
                 if (threadId != null && threadId > 0L) {
                     put(Telephony.Sms.THREAD_ID, threadId)
+                }
+                if (subscriptionId != null && subscriptionId >= 0) {
+                    put(Telephony.Sms.SUBSCRIPTION_ID, subscriptionId)
                 }
             }
             val targetUri = when (type) {
@@ -239,29 +301,35 @@ class SmsProviderRepository(private val context: Context) {
         }.getOrDefault(false)
     }
 
-    private fun resolveSmsManager(): SmsManager {
+    private fun resolveSmsManager(subscriptionId: Int? = null): SmsManager {
+        val targetSubId = subscriptionId?.takeIf { it >= 0 }
+            ?: getDefaultSmsSubscriptionId()
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val base = context.getSystemService(SmsManager::class.java)
-            val defaultSubId = SubscriptionManager.getDefaultSmsSubscriptionId()
-            if (defaultSubId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
-                runCatching { base.createForSubscriptionId(defaultSubId) }.getOrElse { base }
+            if (targetSubId != null) {
+                runCatching { base.createForSubscriptionId(targetSubId) }.getOrElse { base }
             } else {
                 base
             }
         } else {
             @Suppress("DEPRECATION")
-            SmsManager.getDefault()
+            if (targetSubId != null) {
+                runCatching { SmsManager.getSmsManagerForSubscriptionId(targetSubId) }
+                    .getOrElse { SmsManager.getDefault() }
+            } else {
+                SmsManager.getDefault()
+            }
         }
     }
 
     /**
      * Validates the destination strictly, pre-inserts an OUTBOX row (when default SMS app),
-     * dispatches via SmsManager with real PendingIntent sent callbacks, and marks FAILED
-     * immediately if the call throws synchronously.
+     * dispatches via SmsManager (for the chosen or smart-selected SIM subscription) with real
+     * PendingIntent sent callbacks, and marks FAILED immediately if the call throws synchronously.
      *
      * Returns the inserted/resolved threadId on success so callers can jump straight into it.
      */
-    fun sendSms(address: String, body: String): Result<Long> {
+    fun sendSms(address: String, body: String, subscriptionId: Int? = null): Result<Long> {
         val trimmedBody = body.trim()
         if (trimmedBody.isEmpty()) {
             return Result.failure(IllegalArgumentException("Message cannot be empty"))
@@ -274,6 +342,7 @@ class SmsProviderRepository(private val context: Context) {
         }
 
         val cleanAddress = SmsAddressHelper.sanitizeForSend(address)
+        val effectiveSubId = subscriptionId?.takeIf { it >= 0 } ?: getDefaultSmsSubscriptionId()
         val threadId = getOrCreateThreadId(cleanAddress)
         val timestamp = System.currentTimeMillis()
         val insertedSmsId = insertOutgoingSms(
@@ -281,11 +350,12 @@ class SmsProviderRepository(private val context: Context) {
             body = trimmedBody,
             timestampMillis = timestamp,
             type = Telephony.Sms.MESSAGE_TYPE_OUTBOX,
-            threadId = threadId
+            threadId = threadId,
+            subscriptionId = effectiveSubId
         )
 
         return try {
-            val manager = resolveSmsManager()
+            val manager = resolveSmsManager(effectiveSubId)
             val parts = manager.divideMessage(trimmedBody)
             val baseReqCode = ((insertedSmsId ?: timestamp) and 0x0FFFFFFF).toInt()
             val sentIntents = ArrayList<PendingIntent>(parts.size)

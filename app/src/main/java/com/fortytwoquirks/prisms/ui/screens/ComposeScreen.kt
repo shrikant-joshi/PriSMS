@@ -64,9 +64,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.fortytwoquirks.prisms.data.ContactSuggestion
+import com.fortytwoquirks.prisms.domain.SimSelectionHelper
+import com.fortytwoquirks.prisms.domain.SimSlotInfo
 import com.fortytwoquirks.prisms.domain.SmsAddressHelper
 import com.fortytwoquirks.prisms.domain.SmsThreadSummary
 import com.fortytwoquirks.prisms.ui.components.SenderAvatar
+import com.fortytwoquirks.prisms.ui.components.SimSelectorChip
 import java.util.concurrent.TimeUnit
 
 private data class RecipientOption(
@@ -87,14 +90,32 @@ fun ComposeScreen(
     contactSuggestions: List<ContactSuggestion>,
     signatureEnabled: Boolean,
     signatureText: String,
+    availableSims: List<SimSlotInfo> = emptyList(),
+    defaultSmsSubId: Int? = null,
     initialAddress: String = "",
     initialDraft: String = "",
     onSearchContacts: (String) -> Unit,
     onOpenExistingThread: (threadId: Long, draft: String) -> Unit,
-    onSendNew: (address: String, displayName: String, body: String) -> Unit,
+    onSendNew: (address: String, displayName: String, body: String, subscriptionId: Int?) -> Unit,
     onScheduleNew: (address: String, displayName: String, body: String, atMillis: Long) -> Unit,
     onBack: () -> Unit
 ) {
+    var manualSubId by remember { mutableStateOf<Int?>(null) }
+    val smartSuggestedSubId = remember(availableSims, defaultSmsSubId) {
+        SimSelectionHelper.resolveSmartSubscriptionId(
+            availableSims = availableSims,
+            threadRecentSubIds = emptyList(),
+            defaultSmsSubId = defaultSmsSubId
+        )
+    }
+    val effectiveSubId = remember(availableSims, smartSuggestedSubId, manualSubId) {
+        SimSelectionHelper.resolveSmartSubscriptionId(
+            availableSims = availableSims,
+            threadRecentSubIds = emptyList(),
+            defaultSmsSubId = defaultSmsSubId,
+            manualOverrideSubId = manualSubId
+        )
+    }
     var recipientQuery by remember(initialAddress) { mutableStateOf(initialAddress) }
     var selectedRecipient by remember(initialAddress) {
         mutableStateOf(
@@ -235,9 +256,9 @@ fun ComposeScreen(
         if (existing != null) {
             // Even if user typed a matching number manually without tapping a suggestion,
             // open the thread history cleanly and send right inside that conversation!
-            onSendNew(existing.address, existing.displayName, body)
+            onSendNew(existing.address, existing.displayName, body, effectiveSubId)
         } else {
-            onSendNew(cleanAddr, displayName, body)
+            onSendNew(cleanAddr, displayName, body, effectiveSubId)
         }
     }
 
@@ -309,7 +330,7 @@ fun ComposeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "$charCount / $segmentCap • $segmentCount SMS",
                                 style = MaterialTheme.typography.labelMedium,
@@ -325,14 +346,25 @@ fun ComposeScreen(
                                 )
                             }
                         }
-                        Button(
-                            onClick = { handleSend() },
-                            enabled = canSend,
-                            shape = RoundedCornerShape(20.dp)
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Send")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (availableSims.size >= 2) {
+                                SimSelectorChip(
+                                    sims = availableSims,
+                                    selectedSubId = effectiveSubId,
+                                    smartSuggestedSubId = smartSuggestedSubId,
+                                    onSelect = { manualSubId = it }
+                                )
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Button(
+                                onClick = { handleSend() },
+                                enabled = canSend,
+                                shape = RoundedCornerShape(20.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Send")
+                            }
                         }
                     }
                 }

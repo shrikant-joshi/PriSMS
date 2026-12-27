@@ -4,6 +4,8 @@ import com.fortytwoquirks.prisms.domain.AvatarLabelHelper
 import com.fortytwoquirks.prisms.domain.NotificationKind
 import com.fortytwoquirks.prisms.domain.OtpExtractor
 import com.fortytwoquirks.prisms.domain.ReminderType
+import com.fortytwoquirks.prisms.domain.SimSelectionHelper
+import com.fortytwoquirks.prisms.domain.SimSlotInfo
 import com.fortytwoquirks.prisms.domain.SmartReminderParser
 import com.fortytwoquirks.prisms.domain.SmsAddressHelper
 import com.fortytwoquirks.prisms.domain.SmsCategory
@@ -522,5 +524,43 @@ class SmsDomainTests {
 
         assertEquals(Triple(70, 70, 1), SmsAddressHelper.estimateSmsSegments("नमस्ते".repeat(11) + "अआइई"))
         assertEquals(Triple(71, 134, 2), SmsAddressHelper.estimateSmsSegments("अ".repeat(71)))
+    }
+
+    @Test
+    fun simSelectionHelper_prioritizesManualThenThreadHistoryThenDefaultThenSlot() {
+        val sim1 = SimSlotInfo(subscriptionId = 10, slotIndex = 0, displayName = "SIM 1", carrierName = "Jio")
+        val sim2 = SimSlotInfo(subscriptionId = 20, slotIndex = 1, displayName = "Work", carrierName = "Airtel")
+        val sims = listOf(sim2, sim1)
+
+        // 1. Manual override wins when active
+        assertEquals(
+            20,
+            SimSelectionHelper.resolveSmartSubscriptionId(sims, listOf(10), defaultSmsSubId = 10, manualOverrideSubId = 20)
+        )
+        // 2. Inactive manual override falls back to latest active thread SIM
+        assertEquals(
+            10,
+            SimSelectionHelper.resolveSmartSubscriptionId(sims, listOf(99, 10), defaultSmsSubId = 20, manualOverrideSubId = 88)
+        )
+        // 3. No active thread history falls back to default SMS SIM
+        assertEquals(
+            20,
+            SimSelectionHelper.resolveSmartSubscriptionId(sims, listOf(99), defaultSmsSubId = 20)
+        )
+        // 4. No active default SMS SIM falls back to lowest slot index (sim1 = 10)
+        assertEquals(
+            10,
+            SimSelectionHelper.resolveSmartSubscriptionId(sims, emptyList(), defaultSmsSubId = 99)
+        )
+        // 5. Empty SIM list returns null
+        assertNull(SimSelectionHelper.resolveSmartSubscriptionId(emptyList(), listOf(10), defaultSmsSubId = 20))
+
+        // Compact labels
+        assertEquals("SIM 1 · Jio", SimSelectionHelper.shortLabel(sim1))
+        assertEquals("SIM 2 · Airtel", SimSelectionHelper.shortLabel(sim2))
+        assertEquals(
+            "SIM 1",
+            SimSelectionHelper.shortLabel(SimSlotInfo(1, 0, "SIM 1", "No Service"))
+        )
     }
 }

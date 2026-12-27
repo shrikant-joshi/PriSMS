@@ -12,6 +12,9 @@
     <!-- Contacts for sender name resolution & Personal classification -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
 
+    <!-- Optional: dual-SIM slot labels & carrier names for smart SIM selection -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+
     <!-- Notifications, reminders & scheduled SMS -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />

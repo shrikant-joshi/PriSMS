@@ -81,6 +81,7 @@ class SmsRepository(
                 val hasStarred = threadMsgs.any { it.isStarred }
                 val otpMsg = sorted.firstOrNull { it.isOtp && it.otpCode != null }
                 val reminderMsg = sorted.firstOrNull { it.reminderType != null }
+                val lastSubId = sorted.firstOrNull { it.subscriptionId != null }?.subscriptionId
                 SmsThreadSummary(
                     threadId = threadId,
                     address = latest.address,
@@ -93,7 +94,8 @@ class SmsRepository(
                     isStarred = hasStarred,
                     hasOtp = otpMsg != null,
                     lastOtp = otpMsg?.otpCode,
-                    reminderType = reminderMsg?.reminderType
+                    reminderType = reminderMsg?.reminderType,
+                    lastSubscriptionId = lastSubId
                 )
             }
             .sortedByDescending { it.latestTimestamp }
@@ -324,7 +326,12 @@ class SmsRepository(
         triggerRefresh()
     }
 
-    suspend fun sendOrSimulateReply(threadId: Long, address: String, body: String): Result<Long> =
+    suspend fun sendOrSimulateReply(
+        threadId: Long,
+        address: String,
+        body: String,
+        subscriptionId: Int? = null
+    ): Result<Long> =
         withContext(Dispatchers.IO) {
             if (!SmsAddressHelper.isValidSendAddress(address)) {
                 return@withContext Result.failure(IllegalArgumentException("Enter a valid phone number"))
@@ -334,7 +341,7 @@ class SmsRepository(
                 return@withContext Result.failure(IllegalArgumentException("Message cannot be empty"))
             }
             if (provider.hasSendSmsPermission()) {
-                val res = provider.sendSms(address, cleanBody)
+                val res = provider.sendSms(address, cleanBody, subscriptionId)
                 triggerRefresh()
                 res
             } else if (!provider.hasReadSmsPermission()) {
@@ -499,7 +506,8 @@ class SmsRepository(
                 isOtp = meta?.isOtp == true || result.isOtp,
                 otpCode = meta?.otpCode ?: result.otpCode,
                 reminderType = result.parsedReminder?.type,
-                sendStatus = sendStatus
+                sendStatus = sendStatus,
+                subscriptionId = raw.subscriptionId
             )
         }
     }

@@ -101,7 +101,15 @@ data class NotificationPreferences(
     val actionRemindLater: Boolean = true
 )
 
-val DEFAULT_QUICK_REPLY_PILLS = listOf("OK", "Thanks!", "Call you later", "On my way")
+val DEFAULT_QUICK_REPLY_PILLS = listOf(
+    "OK",
+    "Thanks!",
+    "On my way",
+    "Call you later",
+    "Sure!",
+    "Sounds good",
+    "I'll get back to you"
+)
 
 object SignatureFormatter {
     fun appendIfEnabled(body: String, enabled: Boolean, signature: String): String {
@@ -118,6 +126,14 @@ enum class SmsSendStatus {
     FAILED
 }
 
+data class SimSlotInfo(
+    val subscriptionId: Int,
+    val slotIndex: Int,
+    val displayName: String,
+    val carrierName: String,
+    val iconTint: Int = 0
+)
+
 data class SmsMessageModel(
     val id: Long,
     val threadId: Long,
@@ -132,7 +148,8 @@ data class SmsMessageModel(
     val isOtp: Boolean = false,
     val otpCode: String? = null,
     val reminderType: ReminderType? = null,
-    val sendStatus: SmsSendStatus = SmsSendStatus.NORMAL
+    val sendStatus: SmsSendStatus = SmsSendStatus.NORMAL,
+    val subscriptionId: Int? = null
 )
 
 data class SmsThreadSummary(
@@ -147,7 +164,8 @@ data class SmsThreadSummary(
     val isStarred: Boolean,
     val hasOtp: Boolean,
     val lastOtp: String?,
-    val reminderType: ReminderType? = null
+    val reminderType: ReminderType? = null,
+    val lastSubscriptionId: Int? = null
 )
 
 data class ParsedReminder(

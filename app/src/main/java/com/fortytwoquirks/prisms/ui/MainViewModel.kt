@@ -20,6 +20,7 @@ import com.fortytwoquirks.prisms.domain.LaunchFolder
 import com.fortytwoquirks.prisms.domain.NotificationPreferences
 import com.fortytwoquirks.prisms.domain.ReminderType
 import com.fortytwoquirks.prisms.domain.SignatureFormatter
+import com.fortytwoquirks.prisms.domain.SimSlotInfo
 import com.fortytwoquirks.prisms.domain.SmsAddressHelper
 import com.fortytwoquirks.prisms.domain.SmsCategory
 import com.fortytwoquirks.prisms.domain.SmsMessageModel
@@ -134,6 +135,12 @@ class MainViewModel(
     private val _contactSuggestions = MutableStateFlow<List<ContactSuggestion>>(emptyList())
     val contactSuggestions: StateFlow<List<ContactSuggestion>> = _contactSuggestions.asStateFlow()
 
+    private val _availableSims = MutableStateFlow(repository.provider.getActiveSimSlots())
+    val availableSims: StateFlow<List<SimSlotInfo>> = _availableSims.asStateFlow()
+
+    private val _defaultSmsSubId = MutableStateFlow(repository.provider.getDefaultSmsSubscriptionId())
+    val defaultSmsSubId: StateFlow<Int?> = _defaultSmsSubId.asStateFlow()
+
     private val _highlightedSmsId = MutableStateFlow<Long?>(null)
     val highlightedSmsId: StateFlow<Long?> = _highlightedSmsId.asStateFlow()
 
@@ -213,6 +220,8 @@ class MainViewModel(
     fun refreshEnvironmentState() {
         _isDefaultSms.value = repository.provider.isDefaultSmsApp()
         _hasSmsPermission.value = repository.provider.hasReadSmsPermission()
+        _availableSims.value = repository.provider.getActiveSimSlots()
+        _defaultSmsSubId.value = repository.provider.getDefaultSmsSubscriptionId()
         repository.triggerRefresh()
         viewModelScope.launch {
             repository.syncAutoRemindersFromCurrentMessages()
@@ -604,7 +613,7 @@ class MainViewModel(
         }
     }
 
-    fun sendMessage(threadId: Long, address: String, body: String) {
+    fun sendMessage(threadId: Long, address: String, body: String, subscriptionId: Int? = null) {
         val trimmed = body.trim()
         if (trimmed.isEmpty()) {
             emit("Write a message before sending")
@@ -617,7 +626,7 @@ class MainViewModel(
         viewModelScope.launch {
             val s = repository.settingsStore.getSnapshot()
             val finalBody = SignatureFormatter.appendIfEnabled(trimmed, s.signatureEnabled, s.signatureText)
-            val result = repository.sendOrSimulateReply(threadId, address, finalBody)
+            val result = repository.sendOrSimulateReply(threadId, address, finalBody, subscriptionId)
             result.onSuccess {
                 if (!repository.provider.hasReadSmsPermission()) {
                     emit("Saved to demo thread (grant SMS permission to send live)")
@@ -630,7 +639,7 @@ class MainViewModel(
         }
     }
 
-    fun sendFromCompose(address: String, displayName: String, body: String) {
+    fun sendFromCompose(address: String, displayName: String, body: String, subscriptionId: Int? = null) {
         val trimmed = body.trim()
         if (trimmed.isEmpty()) {
             emit("Write a message before sending")
@@ -646,7 +655,7 @@ class MainViewModel(
             val existing = threads.value.firstOrNull { SmsAddressHelper.sameRecipient(it.address, address) }
             val targetAddress = existing?.address ?: SmsAddressHelper.sanitizeForSend(address)
             val targetThreadId = existing?.threadId ?: -1L
-            val result = repository.sendOrSimulateReply(targetThreadId, targetAddress, finalBody)
+            val result = repository.sendOrSimulateReply(targetThreadId, targetAddress, finalBody, subscriptionId)
             result.onSuccess { resolvedThreadId ->
                 closeCompose()
                 openThread(
@@ -668,7 +677,7 @@ class MainViewModel(
 
     fun retryFailedSms(msg: SmsMessageModel) {
         viewModelScope.launch {
-            val result = repository.sendOrSimulateReply(msg.threadId, msg.address, msg.body)
+            val result = repository.sendOrSimulateReply(msg.threadId, msg.address, msg.body, msg.subscriptionId)
             result.onSuccess {
                 repository.deleteSms(msg.id)
                 emit("Retrying send…")

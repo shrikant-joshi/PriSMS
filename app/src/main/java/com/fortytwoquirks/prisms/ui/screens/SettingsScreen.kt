@@ -587,12 +587,12 @@ fun SettingsScreen(
                     onCheckedChange = { onUpdateNotificationPrefs(np.copy(actionReply = it)) }
                 )
                 ToggleRow(
-                    title = "Quick-reply pill buttons",
-                    subtitle = "Show up to 3 one-tap reply chips under Reply.",
+                    title = "Quick-reply buttons",
+                    subtitle = "Scrollable strip above the message box (first 3 also appear in notification Reply).",
                     checked = np.actionQuickReplyPills,
                     onCheckedChange = { onUpdateNotificationPrefs(np.copy(actionQuickReplyPills = it)) }
                 )
-                AnimatedVisibility(visible = np.actionReply && np.actionQuickReplyPills) {
+                AnimatedVisibility(visible = np.actionQuickReplyPills) {
                     var draftPills by remember(settings.quickReplyPills) {
                         mutableStateOf(settings.quickReplyPills.joinToString(", "))
                     }
@@ -604,7 +604,7 @@ fun SettingsScreen(
                             if (parsed.isNotEmpty()) onUpdateQuickReplyPills(parsed)
                         },
                         label = { Text("Quick replies (comma-separated)") },
-                        placeholder = { Text("OK, Thanks!, On my way") },
+                        placeholder = { Text("OK, Thanks!, On my way, Call you later") },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
