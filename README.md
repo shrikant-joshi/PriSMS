@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://github.com/shrikant-joshi/PriSMS/releases/latest">
-    <img src="https://img.shields.io/badge/Download-v0.2.6%20APK-38BDF8?style=for-the-badge&logo=android&logoColor=white" alt="Download PriSMS v0.2.6 APK" />
+    <img src="https://img.shields.io/badge/Download-v0.2.13%20APK-38BDF8?style=for-the-badge&logo=android&logoColor=white" alt="Download PriSMS v0.2.13 APK" />
   </a>
   <a href="INSTALL.md">
     <img src="https://img.shields.io/badge/Guide-Install%20%26%20Setup-34D399?style=for-the-badge" alt="Install Guide" />

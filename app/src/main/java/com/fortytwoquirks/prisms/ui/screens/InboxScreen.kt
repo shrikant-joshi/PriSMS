@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -96,6 +97,11 @@ import com.fortytwoquirks.prisms.ui.components.reminderColor
 import com.fortytwoquirks.prisms.ui.theme.AppPalette
 import kotlinx.coroutines.flow.distinctUntilChanged
 
+private data class CategoryPickerRequest(
+    val targets: List<SmsThreadSummary>,
+    val clearSelectionOnApply: Boolean
+)
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun InboxScreen(
@@ -126,13 +132,16 @@ fun InboxScreen(
     onToggleThreadStar: (Long) -> Unit,
     onMarkThreadRead: (Long) -> Unit,
     onMoveSenderCategory: (address: String, category: SmsCategory) -> Unit,
+    onMoveSendersCategory: (addresses: List<String>, category: SmsCategory) -> Unit = { addrs, cat ->
+        addrs.forEach { onMoveSenderCategory(it, cat) }
+    },
     onRequestDefaultSms: () -> Unit
 ) {
     var searchExpanded by remember { mutableStateOf(false) }
-    var categoryPickerThread by remember { mutableStateOf<SmsThreadSummary?>(null) }
+    var categoryPickerRequest by remember { mutableStateOf<CategoryPickerRequest?>(null) }
     var confirmDeleteThread by remember { mutableStateOf<SmsThreadSummary?>(null) }
     var confirmBulkDelete by remember { mutableStateOf(false) }
-    var confirmBlockSender by remember { mutableStateOf<SmsThreadSummary?>(null) }
+    var confirmBlockRequest by remember { mutableStateOf<CategoryPickerRequest?>(null) }
     var selectedThreadIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     val selectionMode = selectedThreadIds.isNotEmpty()
     val context = LocalContext.current
@@ -194,7 +203,10 @@ fun InboxScreen(
         when (action) {
             SwipeAction.DELETE -> confirmDeleteThread = thread
             SwipeAction.ARCHIVE -> onArchiveThread(thread.threadId)
-            SwipeAction.CHANGE_CATEGORY -> categoryPickerThread = thread
+            SwipeAction.CHANGE_CATEGORY -> categoryPickerRequest = CategoryPickerRequest(
+                targets = listOf(thread),
+                clearSelectionOnApply = false
+            )
             SwipeAction.TOGGLE_STAR -> onToggleThreadStar(thread.threadId)
             SwipeAction.MARK_READ -> onMarkThreadRead(thread.threadId)
             SwipeAction.TAB_CHANGE, SwipeAction.NONE -> Unit
@@ -203,6 +215,7 @@ fun InboxScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         floatingActionButton = {
             FloatingActionButton(
                 onClick = onNewMessage,
@@ -264,61 +277,115 @@ fun InboxScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = { selectedThreadIds = emptySet() }) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear selection")
+                        IconButton(
+                            onClick = { selectedThreadIds = emptySet() },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Clear selection",
+                                modifier = Modifier.size(21.dp)
+                            )
                         }
                         Text(
                             text = "${selectedThreadIds.size} selected",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.weight(1f)
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 2.dp)
                         )
-                        IconButton(onClick = {
-                            val pageFilter = InboxFilter.entries[pagerState.currentPage]
-                            val q = searchQuery.trim().lowercase()
-                            val currentPageIds = visibleThreads.filter { t ->
-                                val categoryMatch = when (pageFilter) {
-                                    InboxFilter.PERSONAL -> t.category == SmsCategory.PERSONAL
-                                    InboxFilter.TRANSACTIONS -> t.category == SmsCategory.TRANSACTIONS
-                                    InboxFilter.PROMOTIONS -> t.category == SmsCategory.PROMOTIONS
-                                    InboxFilter.STARRED -> t.isStarred
-                                    InboxFilter.ALL -> true
+                        IconButton(
+                            onClick = {
+                                val pageFilter = InboxFilter.entries[pagerState.currentPage]
+                                val q = searchQuery.trim().lowercase()
+                                val currentPageIds = visibleThreads.filter { t ->
+                                    val categoryMatch = when (pageFilter) {
+                                        InboxFilter.PERSONAL -> t.category == SmsCategory.PERSONAL
+                                        InboxFilter.TRANSACTIONS -> t.category == SmsCategory.TRANSACTIONS
+                                        InboxFilter.PROMOTIONS -> t.category == SmsCategory.PROMOTIONS
+                                        InboxFilter.STARRED -> t.isStarred
+                                        InboxFilter.ALL -> true
+                                    }
+                                    val unreadMatch = !unreadOnly || t.unreadCount > 0
+                                    val queryMatch = q.isEmpty() ||
+                                        t.displayName.lowercase().contains(q) ||
+                                        t.address.lowercase().contains(q) ||
+                                        t.latestBody.lowercase().contains(q)
+                                    categoryMatch && unreadMatch && queryMatch
+                                }.map { it.threadId }.toSet()
+                                selectedThreadIds = if (currentPageIds.isNotEmpty() && currentPageIds.all { it in selectedThreadIds }) {
+                                    selectedThreadIds - currentPageIds
+                                } else {
+                                    currentPageIds
                                 }
-                                val unreadMatch = !unreadOnly || t.unreadCount > 0
-                                val queryMatch = q.isEmpty() ||
-                                    t.displayName.lowercase().contains(q) ||
-                                    t.address.lowercase().contains(q) ||
-                                    t.latestBody.lowercase().contains(q)
-                                categoryMatch && unreadMatch && queryMatch
-                            }.map { it.threadId }.toSet()
-                            selectedThreadIds = if (currentPageIds.isNotEmpty() && currentPageIds.all { it in selectedThreadIds }) {
-                                selectedThreadIds - currentPageIds
-                            } else {
-                                currentPageIds
-                            }
-                        }) {
-                            Icon(Icons.Default.SelectAll, contentDescription = "Select all")
+                            },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.SelectAll,
+                                contentDescription = "Select all",
+                                modifier = Modifier.size(21.dp)
+                            )
                         }
-                        IconButton(onClick = {
-                            onMarkThreadsRead(selectedThreadIds)
-                            selectedThreadIds = emptySet()
-                        }) {
-                            Icon(Icons.Default.MarkEmailRead, contentDescription = "Mark selected read")
+                        IconButton(
+                            onClick = {
+                                onMarkThreadsRead(selectedThreadIds)
+                                selectedThreadIds = emptySet()
+                            },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.MarkEmailRead,
+                                contentDescription = "Mark selected read",
+                                modifier = Modifier.size(21.dp)
+                            )
                         }
-                        IconButton(onClick = {
-                            onArchiveThreads(selectedThreadIds)
-                            selectedThreadIds = emptySet()
-                        }) {
-                            Icon(Icons.Default.Archive, contentDescription = "Archive selected")
+                        IconButton(
+                            onClick = {
+                                val selectedThreads = visibleThreads.filter { it.threadId in selectedThreadIds }
+                                if (selectedThreads.isNotEmpty()) {
+                                    categoryPickerRequest = CategoryPickerRequest(
+                                        targets = selectedThreads,
+                                        clearSelectionOnApply = true
+                                    )
+                                }
+                            },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.Label,
+                                contentDescription = "Change type",
+                                modifier = Modifier.size(21.dp)
+                            )
                         }
-                        IconButton(onClick = { confirmBulkDelete = true }) {
+                        IconButton(
+                            onClick = {
+                                onArchiveThreads(selectedThreadIds)
+                                selectedThreadIds = emptySet()
+                            },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Archive,
+                                contentDescription = "Archive selected",
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = { confirmBulkDelete = true },
+                            modifier = Modifier.size(40.dp)
+                        ) {
                             Icon(
                                 Icons.Default.Delete,
                                 contentDescription = "Delete selected",
-                                tint = MaterialTheme.colorScheme.error
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(21.dp)
                             )
                         }
                     }
@@ -521,7 +588,7 @@ fun InboxScreen(
                                                 onClick = handleClick,
                                                 onLongClick = handleLongClick,
                                                 onChangeCategory = {
-                                                    if (selectionMode) handleClick() else categoryPickerThread = thread
+                                                    if (selectionMode) handleClick() else categoryPickerRequest = CategoryPickerRequest(listOf(thread), clearSelectionOnApply = false)
                                                 },
                                                 onCopyOtp = { otp ->
                                                     copyToClipboard(context, "OTP", otp)
@@ -538,7 +605,7 @@ fun InboxScreen(
                                         onClick = handleClick,
                                         onLongClick = handleLongClick,
                                         onChangeCategory = {
-                                            if (selectionMode) handleClick() else categoryPickerThread = thread
+                                            if (selectionMode) handleClick() else categoryPickerRequest = CategoryPickerRequest(listOf(thread), clearSelectionOnApply = false)
                                         },
                                         onCopyOtp = { otp ->
                                             copyToClipboard(context, "OTP", otp)
@@ -677,25 +744,33 @@ fun InboxScreen(
         }
     }
 
-    categoryPickerThread?.let { target ->
+    categoryPickerRequest?.let { request ->
+        val targets = request.targets
         AlertDialog(
-            onDismissRequest = { categoryPickerThread = null },
-            title = { Text("Move ${target.displayName}") },
+            onDismissRequest = { categoryPickerRequest = null },
+            title = {
+                Text(
+                    if (targets.size == 1) "Move ${targets.first().displayName}"
+                    else "Move ${targets.size} conversations"
+                )
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     SmsCategory.entries.forEach { cat ->
+                        val isCurrentCategory = targets.isNotEmpty() && targets.all { it.category == cat }
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = if (cat == target.category) MaterialTheme.colorScheme.primaryContainer
+                            color = if (isCurrentCategory) MaterialTheme.colorScheme.primaryContainer
                             else MaterialTheme.colorScheme.surfaceContainerHigh,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    categoryPickerThread = null
+                                    categoryPickerRequest = null
                                     if (cat == SmsCategory.BLOCKED) {
-                                        confirmBlockSender = target
+                                        confirmBlockRequest = request
                                     } else {
-                                        onMoveSenderCategory(target.address, cat)
+                                        if (request.clearSelectionOnApply) selectedThreadIds = emptySet()
+                                        onMoveSendersCategory(targets.map { it.address }, cat)
                                     }
                                 }
                         ) {
@@ -717,7 +792,7 @@ fun InboxScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { categoryPickerThread = null }) { Text("Cancel") }
+                TextButton(onClick = { categoryPickerRequest = null }) { Text("Cancel") }
             }
         )
     }
@@ -771,24 +846,33 @@ fun InboxScreen(
         )
     }
 
-    confirmBlockSender?.let { target ->
+    confirmBlockRequest?.let { request ->
+        val targets = request.targets
+        val distinctCount = targets.distinctBy { it.address }.size
         AlertDialog(
-            onDismissRequest = { confirmBlockSender = null },
-            title = { Text("Block sender?") },
+            onDismissRequest = { confirmBlockRequest = null },
+            title = { Text(if (distinctCount == 1) "Block sender?" else "Block $distinctCount senders?") },
             text = {
-                Text("Future messages from ${target.displayName} will be muted and moved to Blocked. You can undo or unblock anytime in Settings.")
+                Text(
+                    if (distinctCount == 1) {
+                        "Future messages from ${targets.first().displayName} will be muted and moved to Blocked. You can undo or unblock anytime."
+                    } else {
+                        "Future messages from these $distinctCount senders will be muted and moved to Blocked. You can undo or unblock anytime."
+                    }
+                )
             },
             confirmButton = {
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     onClick = {
-                        confirmBlockSender = null
-                        onMoveSenderCategory(target.address, SmsCategory.BLOCKED)
+                        confirmBlockRequest = null
+                        if (request.clearSelectionOnApply) selectedThreadIds = emptySet()
+                        onMoveSendersCategory(targets.map { it.address }, SmsCategory.BLOCKED)
                     }
                 ) { Text("Block") }
             },
             dismissButton = {
-                TextButton(onClick = { confirmBlockSender = null }) { Text("Cancel") }
+                TextButton(onClick = { confirmBlockRequest = null }) { Text("Cancel") }
             }
         )
     }

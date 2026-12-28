@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SelectAll
@@ -111,6 +112,7 @@ fun ThreadScreen(
     initialDraft: String = "",
     onInitialDraftConsumed: () -> Unit = {},
     quickReplies: List<String> = emptyList(),
+    onManageQuickReplies: (() -> Unit)? = null,
     availableSims: List<SimSlotInfo> = emptyList(),
     defaultSmsSubId: Int? = null,
     highlightedSmsId: Long? = null,
@@ -393,6 +395,39 @@ fun ThreadScreen(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
                                     )
+                                }
+                            }
+                            if (onManageQuickReplies != null) {
+                                item(key = "__manage_quick_replies__") {
+                                    Surface(
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                                        ),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .clickable(onClick = onManageQuickReplies)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Edit,
+                                                contentDescription = "Edit quick replies",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(
+                                                text = "Edit",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

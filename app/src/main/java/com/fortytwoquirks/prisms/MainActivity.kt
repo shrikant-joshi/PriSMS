@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -40,14 +41,21 @@ import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.filled.ScheduleSend
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.AllInbox
+import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Inbox
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -65,6 +73,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import android.text.format.DateFormat
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -87,8 +96,11 @@ import com.fortytwoquirks.prisms.ui.InboxFilter
 import com.fortytwoquirks.prisms.ui.MainViewModel
 import com.fortytwoquirks.prisms.ui.components.LocalUse24HourFormat
 import com.fortytwoquirks.prisms.ui.screens.AboutScreen
+import com.fortytwoquirks.prisms.ui.screens.ArchivedScreen
+import com.fortytwoquirks.prisms.ui.screens.BlockedScreen
 import com.fortytwoquirks.prisms.ui.screens.ComposeScreen
 import com.fortytwoquirks.prisms.ui.screens.InboxScreen
+import com.fortytwoquirks.prisms.ui.screens.QuickRepliesScreen
 import com.fortytwoquirks.prisms.ui.screens.RemindersScreen
 import com.fortytwoquirks.prisms.ui.screens.ScheduledScreen
 import com.fortytwoquirks.prisms.ui.screens.SettingsScreen
@@ -248,7 +260,15 @@ class MainActivity : ComponentActivity() {
                 fontSize = settings.fontSize
             ) {
                 CompositionLocalProvider(LocalUse24HourFormat provides use24Hour) {
-                val isSubScreen = activeTab == AppTab.SETTINGS || activeTab == AppTab.ABOUT
+                var confirmMarkAllRead by remember { mutableStateOf(false) }
+                val unreadTotal = remember(visibleNonBlocked) { visibleNonBlocked.count { it.unreadCount > 0 } }
+                val isSubScreen = activeTab in setOf(
+                    AppTab.SETTINGS,
+                    AppTab.QUICK_REPLIES,
+                    AppTab.ARCHIVED,
+                    AppTab.BLOCKED,
+                    AppTab.ABOUT
+                )
                 val isFullScreenOverlay = openThreadId != null || isComposing
                 Scaffold(
                     containerColor = MaterialTheme.colorScheme.background,
@@ -263,7 +283,14 @@ class MainActivity : ComponentActivity() {
                                 ) {
                                     when {
                                         isSubScreen -> SubScreenHeader(
-                                            title = if (activeTab == AppTab.SETTINGS) "Settings" else "About PriSMS",
+                                            title = when (activeTab) {
+                                                AppTab.SETTINGS -> "Settings"
+                                                AppTab.QUICK_REPLIES -> "Quick Replies"
+                                                AppTab.ARCHIVED -> "Archived"
+                                                AppTab.BLOCKED -> "Blocked Senders"
+                                                AppTab.ABOUT -> "About PriSMS"
+                                                else -> activeTab.label
+                                            },
                                             onBack = { viewModel.navigateBack() }
                                         )
                                         settings.swapMenuBars -> {
@@ -278,9 +305,17 @@ class MainActivity : ComponentActivity() {
                                         }
                                         else -> ActionsTabRow(
                                             selected = activeTab,
+                                            unreadOnly = unreadOnly,
                                             onSelect = { viewModel.selectTab(it) },
-                                            onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
-                                            onOpenAbout = { viewModel.selectTab(AppTab.ABOUT) }
+                                            onToggleUnread = { viewModel.toggleUnreadOnly() },
+                                            onMarkAllRead = {
+                                                if (unreadTotal > 0) confirmMarkAllRead = true
+                                                else viewModel.emit("All messages are already read")
+                                            },
+                                            onRefresh = { viewModel.refreshMessages() },
+                                            onOpenArchived = { viewModel.selectTab(AppTab.ARCHIVED) },
+                                            onOpenBlocked = { viewModel.selectTab(AppTab.BLOCKED) },
+                                            onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) }
                                         )
                                     }
                                 }
@@ -292,9 +327,17 @@ class MainActivity : ComponentActivity() {
                             if (settings.swapMenuBars) {
                                 ActionsBottomBar(
                                     selected = activeTab,
+                                    unreadOnly = unreadOnly,
                                     onSelect = { viewModel.selectTab(it) },
-                                    onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
-                                    onOpenAbout = { viewModel.selectTab(AppTab.ABOUT) }
+                                    onToggleUnread = { viewModel.toggleUnreadOnly() },
+                                    onMarkAllRead = {
+                                        if (unreadTotal > 0) confirmMarkAllRead = true
+                                        else viewModel.emit("All messages are already read")
+                                    },
+                                    onRefresh = { viewModel.refreshMessages() },
+                                    onOpenArchived = { viewModel.selectTab(AppTab.ARCHIVED) },
+                                    onOpenBlocked = { viewModel.selectTab(AppTab.BLOCKED) },
+                                    onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) }
                                 )
                             } else if (activeTab == AppTab.INBOX) {
                                 MessageTypePillsBar(
@@ -307,13 +350,19 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 ) { padding ->
+                    val appliedPadding = if (!isFullScreenOverlay) {
+                        PaddingValues(
+                            top = padding.calculateTopPadding(),
+                            bottom = padding.calculateBottomPadding()
+                        )
+                    } else {
+                        PaddingValues(0.dp)
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(
-                                top = if (!isFullScreenOverlay) padding.calculateTopPadding() else 0.dp,
-                                bottom = if (!isFullScreenOverlay) padding.calculateBottomPadding() else 0.dp
-                            )
+                            .padding(appliedPadding)
+                            .consumeWindowInsets(appliedPadding)
                     ) {
                         val threadId = openThreadId
                         if (threadId != null) {
@@ -332,6 +381,7 @@ class MainActivity : ComponentActivity() {
                                 } else {
                                     emptyList()
                                 },
+                                onManageQuickReplies = { viewModel.openQuickRepliesFromThread() },
                                 availableSims = availableSims,
                                 defaultSmsSubId = defaultSmsSubId,
                                 highlightedSmsId = highlightedSmsId,
@@ -407,6 +457,7 @@ class MainActivity : ComponentActivity() {
                                     onToggleThreadStar = { viewModel.toggleThreadStar(it) },
                                     onMarkThreadRead = { viewModel.markThreadRead(it) },
                                     onMoveSenderCategory = { addr, cat -> viewModel.moveSenderCategory(addr, cat) },
+                                    onMoveSendersCategory = { addrs, cat -> viewModel.moveSendersCategory(addrs, cat) },
                                     onRequestDefaultSms = requestDefaultSms
                                 )
 
@@ -438,8 +489,8 @@ class MainActivity : ComponentActivity() {
                                 AppTab.SETTINGS -> SettingsScreen(
                                     settings = settings,
                                     isDefaultSms = isDefaultSms,
-                                    archivedThreads = archivedThreads,
-                                    blockedSenders = blockedSenders,
+                                    archivedCount = archivedThreads.size,
+                                    blockedCount = blockedSenders.size,
                                     onRequestDefaultSms = requestDefaultSms,
                                     onSelectTheme = { viewModel.setThemeMode(it) },
                                     onSelectAccent = { viewModel.setAccentTheme(it) },
@@ -447,20 +498,18 @@ class MainActivity : ComponentActivity() {
                                     onSelectTimeFormat = { viewModel.setTimeFormat(it) },
                                     onSelectLaunchFolder = { viewModel.setLaunchFolder(it) },
                                     onUpdateSignature = { enabled, text -> viewModel.setSignature(enabled, text) },
-                                    onUpdateQuickReplyPills = { viewModel.setQuickReplyPills(it) },
+                                    onOpenQuickReplies = { viewModel.selectTab(AppTab.QUICK_REPLIES) },
                                     onUpdateNotificationPrefs = { viewModel.setNotificationPreferences(it) },
                                     onToggleSwapMenuBars = { viewModel.setSwapMenuBars(it) },
                                     onSelectLeftSwipe = { viewModel.setLeftSwipeAction(it) },
                                     onSelectRightSwipe = { viewModel.setRightSwipeAction(it) },
                                     onToggleEdgeTabSwipe = { viewModel.setEdgeTabSwipeEnabled(it) },
                                     onSelectEdgeStripWidth = { viewModel.setEdgeStripWidthDp(it) },
-                                    onOpenArchivedThread = { viewModel.openThread(it) },
-                                    onUnarchiveThread = { viewModel.unarchiveThread(it) },
+                                    onOpenArchived = { viewModel.selectTab(AppTab.ARCHIVED) },
                                     onUpdateAutoClean = { viewModel.updateAutoCleanRules(it) },
                                     onRunCleanupNow = { viewModel.runCleanupNow() },
                                     onToggleAutoReminders = { viewModel.setAutoCreateReminders(it) },
-                                    onBlockSender = { viewModel.blockSender(it) },
-                                    onUnblockSender = { viewModel.unblockSender(it) },
+                                    onOpenBlocked = { viewModel.selectTab(AppTab.BLOCKED) },
                                     onExportSettingsBackup = {
                                         val stamp = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
                                         exportSettingsLauncher.launch("prisms-settings-$stamp.json")
@@ -476,10 +525,50 @@ class MainActivity : ComponentActivity() {
                                     onFeedback = { viewModel.emit(it) }
                                 )
 
+                                AppTab.QUICK_REPLIES -> QuickRepliesScreen(
+                                    enabled = settings.notificationPrefs.actionQuickReplyPills,
+                                    replies = settings.quickReplyPills,
+                                    onToggleEnabled = { enabled ->
+                                        viewModel.setNotificationPreferences(
+                                            settings.notificationPrefs.copy(actionQuickReplyPills = enabled)
+                                        )
+                                    },
+                                    onUpdateReplies = { viewModel.setQuickReplyPills(it) },
+                                    onFeedback = { viewModel.emit(it) }
+                                )
+
+                                AppTab.ARCHIVED -> ArchivedScreen(
+                                    archivedThreads = archivedThreads,
+                                    onOpenThread = { viewModel.openThread(it) },
+                                    onUnarchiveThread = { viewModel.unarchiveThread(it) }
+                                )
+
+                                AppTab.BLOCKED -> BlockedScreen(
+                                    blockedSenders = blockedSenders,
+                                    onBlockSender = { viewModel.blockSender(it) },
+                                    onUnblockSender = { viewModel.unblockSender(it) }
+                                )
+
                                 AppTab.ABOUT -> AboutScreen()
                             }
                         }
                     }
+                }
+                if (confirmMarkAllRead) {
+                    AlertDialog(
+                        onDismissRequest = { confirmMarkAllRead = false },
+                        title = { Text("Mark all as read?") },
+                        text = { Text("Mark all $unreadTotal unread conversation(s) as read?") },
+                        confirmButton = {
+                            Button(onClick = {
+                                confirmMarkAllRead = false
+                                viewModel.markAllAsRead()
+                            }) { Text("Mark All Read") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { confirmMarkAllRead = false }) { Text("Cancel") }
+                        }
+                    )
                 }
                 }
             }
@@ -563,9 +652,14 @@ private fun SubScreenHeader(title: String, onBack: () -> Unit) {
 @Composable
 private fun ActionsTabRow(
     selected: AppTab,
+    unreadOnly: Boolean,
     onSelect: (AppTab) -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenAbout: () -> Unit
+    onToggleUnread: () -> Unit,
+    onMarkAllRead: () -> Unit,
+    onRefresh: () -> Unit,
+    onOpenArchived: () -> Unit,
+    onOpenBlocked: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val selectedIdx = primaryTabs.indexOf(selected).coerceAtLeast(0)
@@ -609,14 +703,31 @@ private fun ActionsTabRow(
                 }
                 OverflowSettingsMenu(
                     expanded = menuExpanded,
+                    unreadOnly = unreadOnly,
                     onDismiss = { menuExpanded = false },
+                    onToggleUnread = {
+                        menuExpanded = false
+                        onToggleUnread()
+                    },
+                    onMarkAllRead = {
+                        menuExpanded = false
+                        onMarkAllRead()
+                    },
+                    onRefresh = {
+                        menuExpanded = false
+                        onRefresh()
+                    },
+                    onOpenArchived = {
+                        menuExpanded = false
+                        onOpenArchived()
+                    },
+                    onOpenBlocked = {
+                        menuExpanded = false
+                        onOpenBlocked()
+                    },
                     onOpenSettings = {
                         menuExpanded = false
                         onOpenSettings()
-                    },
-                    onOpenAbout = {
-                        menuExpanded = false
-                        onOpenAbout()
                     }
                 )
             }
@@ -628,9 +739,14 @@ private fun ActionsTabRow(
 @Composable
 private fun ActionsBottomBar(
     selected: AppTab,
+    unreadOnly: Boolean,
     onSelect: (AppTab) -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenAbout: () -> Unit
+    onToggleUnread: () -> Unit,
+    onMarkAllRead: () -> Unit,
+    onRefresh: () -> Unit,
+    onOpenArchived: () -> Unit,
+    onOpenBlocked: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -657,14 +773,31 @@ private fun ActionsBottomBar(
                     Icon(Icons.Default.MoreVert, contentDescription = "More options")
                     OverflowSettingsMenu(
                         expanded = menuExpanded,
+                        unreadOnly = unreadOnly,
                         onDismiss = { menuExpanded = false },
+                        onToggleUnread = {
+                            menuExpanded = false
+                            onToggleUnread()
+                        },
+                        onMarkAllRead = {
+                            menuExpanded = false
+                            onMarkAllRead()
+                        },
+                        onRefresh = {
+                            menuExpanded = false
+                            onRefresh()
+                        },
+                        onOpenArchived = {
+                            menuExpanded = false
+                            onOpenArchived()
+                        },
+                        onOpenBlocked = {
+                            menuExpanded = false
+                            onOpenBlocked()
+                        },
                         onOpenSettings = {
                             menuExpanded = false
                             onOpenSettings()
-                        },
-                        onOpenAbout = {
-                            menuExpanded = false
-                            onOpenAbout()
                         }
                     )
                 }
@@ -677,20 +810,54 @@ private fun ActionsBottomBar(
 @Composable
 private fun OverflowSettingsMenu(
     expanded: Boolean,
+    unreadOnly: Boolean,
     onDismiss: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenAbout: () -> Unit
+    onToggleUnread: () -> Unit,
+    onMarkAllRead: () -> Unit,
+    onRefresh: () -> Unit,
+    onOpenArchived: () -> Unit,
+    onOpenBlocked: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        DropdownMenuItem(
+            text = { Text("Unread only") },
+            leadingIcon = { Icon(Icons.Default.MarkEmailUnread, contentDescription = null) },
+            trailingIcon = {
+                Checkbox(
+                    checked = unreadOnly,
+                    onCheckedChange = { onToggleUnread() },
+                    modifier = Modifier.size(20.dp)
+                )
+            },
+            onClick = onToggleUnread
+        )
+        DropdownMenuItem(
+            text = { Text("Mark All As Read") },
+            leadingIcon = { Icon(Icons.Default.CheckCircle, contentDescription = null) },
+            onClick = onMarkAllRead
+        )
+        DropdownMenuItem(
+            text = { Text("Refresh Messages") },
+            leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null) },
+            onClick = onRefresh
+        )
+        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+        DropdownMenuItem(
+            text = { Text("Archived") },
+            leadingIcon = { Icon(Icons.Default.Archive, contentDescription = null) },
+            onClick = onOpenArchived
+        )
+        DropdownMenuItem(
+            text = { Text("Blocked") },
+            leadingIcon = { Icon(Icons.Default.Block, contentDescription = null) },
+            onClick = onOpenBlocked
+        )
+        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
         DropdownMenuItem(
             text = { Text("Settings") },
             leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
             onClick = onOpenSettings
-        )
-        DropdownMenuItem(
-            text = { Text("About PriSMS") },
-            leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
-            onClick = onOpenAbout
         )
     }
 }

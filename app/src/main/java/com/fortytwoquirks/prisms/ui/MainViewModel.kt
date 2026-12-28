@@ -51,6 +51,9 @@ enum class AppTab(val label: String) {
     REMINDERS("Reminders"),
     SCHEDULED("Scheduled"),
     SETTINGS("Settings"),
+    QUICK_REPLIES("Quick Replies"),
+    ARCHIVED("Archived"),
+    BLOCKED("Blocked"),
     ABOUT("About")
 }
 
@@ -457,6 +460,29 @@ class MainViewModel(
         }
     }
 
+    fun markAllAsRead() {
+        val unreadIds = threads.value.filter { it.unreadCount > 0 }.map { it.threadId }
+        if (unreadIds.isEmpty()) {
+            emit("All messages are already read")
+            return
+        }
+        viewModelScope.launch {
+            unreadIds.forEach { repository.markThreadRead(it) }
+            emit("Marked ${unreadIds.size} conversation(s) as read")
+        }
+    }
+
+    fun refreshMessages() {
+        refreshEnvironmentState()
+        emit("Messages refreshed")
+    }
+
+    fun openQuickRepliesFromThread() {
+        _openThreadId.value = null
+        _highlightedSmsId.value = null
+        selectTab(AppTab.QUICK_REPLIES)
+    }
+
     fun archiveThread(threadId: Long) {
         viewModelScope.launch {
             repository.settingsStore.setThreadArchived(threadId, true)
@@ -577,6 +603,39 @@ class MainViewModel(
                     }
                     repository.triggerRefresh()
                     emit("Restored previous category")
+                }
+            }
+        }
+    }
+
+    fun moveSendersCategory(addresses: List<String>, category: SmsCategory) {
+        val unique = addresses
+            .filter { it.isNotBlank() }
+            .distinctBy { repository.normalizeAddress(it) }
+        if (unique.isEmpty()) return
+        if (unique.size == 1) {
+            moveSenderCategory(unique.first(), category)
+            return
+        }
+        viewModelScope.launch {
+            val previousRules = unique.map { addr ->
+                val key = repository.normalizeAddress(addr)
+                key to repository.db.senderRuleDao().getByKey(key)
+            }
+            unique.forEach { addr ->
+                repository.setSenderCategoryOverride(addr, category)
+            }
+            emitWithUndo("Moved ${unique.size} senders to ${category.label}") {
+                viewModelScope.launch {
+                    previousRules.forEach { (key, prev) ->
+                        if (prev != null) {
+                            repository.db.senderRuleDao().upsert(prev)
+                        } else {
+                            repository.db.senderRuleDao().deleteByKey(key)
+                        }
+                    }
+                    repository.triggerRefresh()
+                    emit("Restored previous categories")
                 }
             }
         }

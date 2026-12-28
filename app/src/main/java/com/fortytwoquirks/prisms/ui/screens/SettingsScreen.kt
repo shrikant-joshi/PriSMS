@@ -22,18 +22,25 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -72,6 +79,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -80,6 +88,7 @@ import com.fortytwoquirks.prisms.data.local.AppSettings
 import com.fortytwoquirks.prisms.data.local.SenderRuleEntity
 import com.fortytwoquirks.prisms.domain.AccentTheme
 import com.fortytwoquirks.prisms.domain.AutoCleanRules
+import com.fortytwoquirks.prisms.domain.DEFAULT_QUICK_REPLY_PILLS
 import com.fortytwoquirks.prisms.domain.FontSizeOption
 import com.fortytwoquirks.prisms.domain.LaunchFolder
 import com.fortytwoquirks.prisms.domain.NotificationKind
@@ -100,8 +109,6 @@ private enum class SettingsSection {
     SWIPE,
     AUTO_CLEAN,
     NOTIFICATIONS,
-    ARCHIVED,
-    BLOCKED,
     BACKUP
 }
 
@@ -109,8 +116,8 @@ private enum class SettingsSection {
 fun SettingsScreen(
     settings: AppSettings,
     isDefaultSms: Boolean,
-    archivedThreads: List<SmsThreadSummary>,
-    blockedSenders: List<SenderRuleEntity>,
+    archivedCount: Int,
+    blockedCount: Int,
     onRequestDefaultSms: () -> Unit,
     onSelectTheme: (ThemeMode) -> Unit,
     onSelectAccent: (AccentTheme) -> Unit,
@@ -118,20 +125,18 @@ fun SettingsScreen(
     onSelectTimeFormat: (TimeFormatOption) -> Unit,
     onSelectLaunchFolder: (LaunchFolder) -> Unit,
     onUpdateSignature: (Boolean, String) -> Unit,
-    onUpdateQuickReplyPills: (List<String>) -> Unit,
+    onOpenQuickReplies: () -> Unit,
     onUpdateNotificationPrefs: (NotificationPreferences) -> Unit,
     onToggleSwapMenuBars: (Boolean) -> Unit,
     onSelectLeftSwipe: (SwipeAction) -> Unit,
     onSelectRightSwipe: (SwipeAction) -> Unit,
     onToggleEdgeTabSwipe: (Boolean) -> Unit,
     onSelectEdgeStripWidth: (Int) -> Unit,
-    onOpenArchivedThread: (Long) -> Unit,
-    onUnarchiveThread: (Long) -> Unit,
+    onOpenArchived: () -> Unit,
     onUpdateAutoClean: (AutoCleanRules) -> Unit,
     onRunCleanupNow: () -> Unit,
     onToggleAutoReminders: (Boolean) -> Unit,
-    onBlockSender: (String) -> Unit,
-    onUnblockSender: (SenderRuleEntity) -> Unit,
+    onOpenBlocked: () -> Unit,
     onExportSettingsBackup: () -> Unit,
     onExportMessagesBackup: () -> Unit,
     onImportBackup: () -> Unit,
@@ -141,7 +146,6 @@ fun SettingsScreen(
     val context = LocalContext.current
     val use24Hour = LocalUse24HourFormat.current
     var expandedSection by remember { mutableStateOf<SettingsSection?>(null) }
-    var showBlockDialog by remember { mutableStateOf(false) }
     var showConfirmCleanup by remember { mutableStateOf(false) }
     var previewPreset by remember { mutableStateOf(NotificationHelper.SampleNotificationPreset.DEBIT) }
 
@@ -401,6 +405,24 @@ fun SettingsScreen(
             }
         }
 
+        // Navigation row: Quick Replies (dedicated CRUD screen)
+        item {
+            val np = settings.notificationPrefs
+            val pills = settings.quickReplyPills
+            val summary = if (!np.actionQuickReplyPills) {
+                "Off"
+            } else {
+                "${pills.size} ${if (pills.size == 1) "reply" else "replies"} • First 3 in notifications"
+            }
+            SettingsNavRow(
+                icon = Icons.Default.ChatBubbleOutline,
+                iconTint = AppPalette.Teal,
+                title = "Quick Replies",
+                subtitle = summary,
+                onClick = onOpenQuickReplies
+            )
+        }
+
         // Accordion: Auto-Clean Rules
         item {
             val r = settings.autoCleanRules
@@ -584,35 +606,10 @@ fun SettingsScreen(
                 )
                 ToggleRow(
                     title = "Reply",
-                    subtitle = "Direct text reply from Personal notifications.",
+                    subtitle = "Direct text reply from Personal notifications (manage pills in Quick Replies).",
                     checked = np.actionReply,
                     onCheckedChange = { onUpdateNotificationPrefs(np.copy(actionReply = it)) }
                 )
-                ToggleRow(
-                    title = "Quick-reply buttons",
-                    subtitle = "Scrollable strip above the message box (first 3 also appear in notification Reply).",
-                    checked = np.actionQuickReplyPills,
-                    onCheckedChange = { onUpdateNotificationPrefs(np.copy(actionQuickReplyPills = it)) }
-                )
-                AnimatedVisibility(visible = np.actionQuickReplyPills) {
-                    var draftPills by remember(settings.quickReplyPills) {
-                        mutableStateOf(settings.quickReplyPills.joinToString(", "))
-                    }
-                    OutlinedTextField(
-                        value = draftPills,
-                        onValueChange = { raw ->
-                            draftPills = raw
-                            val parsed = raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-                            if (parsed.isNotEmpty()) onUpdateQuickReplyPills(parsed)
-                        },
-                        label = { Text("Quick replies (comma-separated)") },
-                        placeholder = { Text("OK, Thanks!, On my way, Call you later") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                    )
-                }
                 ToggleRow(
                     title = "Mark Read",
                     subtitle = "Dismiss unread count from the shade.",
@@ -648,94 +645,26 @@ fun SettingsScreen(
             }
         }
 
-        // Accordion: Archived Conversations
+        // Navigation row: Archived Conversations (dedicated screen)
         item {
-            AccordionCard(
+            SettingsNavRow(
                 icon = Icons.Default.Archive,
                 iconTint = AppPalette.Teal,
                 title = "Archived Conversations",
-                subtitle = if (archivedThreads.isEmpty()) "None archived" else "${archivedThreads.size} archived",
-                expanded = expandedSection == SettingsSection.ARCHIVED,
-                onToggle = { toggle(SettingsSection.ARCHIVED) }
-            ) {
-                if (archivedThreads.isEmpty()) {
-                    Text(
-                        "No archived conversations. Swipe right on any thread to archive it.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        archivedThreads.forEach { thread ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onOpenArchivedThread(thread.threadId) }
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(thread.displayName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(
-                                        thread.latestBody.replace("\n", " "),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                IconButton(onClick = { onUnarchiveThread(thread.threadId) }) {
-                                    Icon(Icons.Default.Unarchive, contentDescription = "Unarchive", tint = AppPalette.Teal)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+                subtitle = if (archivedCount == 0) "None archived" else "$archivedCount archived",
+                onClick = onOpenArchived
+            )
         }
 
-        // Accordion: Blocked Senders
+        // Navigation row: Blocked Senders (dedicated screen)
         item {
-            AccordionCard(
+            SettingsNavRow(
                 icon = Icons.Default.Block,
                 iconTint = AppPalette.Rose,
                 title = "Blocked Senders",
-                subtitle = if (blockedSenders.isEmpty()) "None blocked" else "${blockedSenders.size} blocked",
-                expanded = expandedSection == SettingsSection.BLOCKED,
-                onToggle = { toggle(SettingsSection.BLOCKED) }
-            ) {
-                if (blockedSenders.isEmpty()) {
-                    Text(
-                        "No blocked senders yet.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        blockedSenders.forEach { rule ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = rule.displayAddress,
-                                    modifier = Modifier.weight(1f),
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                                TextButton(onClick = { onUnblockSender(rule) }) {
-                                    Text("Unblock")
-                                }
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                OutlinedButton(onClick = { showBlockDialog = true }) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text("Block sender or header", style = MaterialTheme.typography.labelMedium)
-                }
-            }
+                subtitle = if (blockedCount == 0) "None blocked" else "$blockedCount blocked",
+                onClick = onOpenBlocked
+            )
         }
 
         // Accordion: Backup & Restore (split: Settings vs Optional SMS Messages)
@@ -817,52 +746,15 @@ fun SettingsScreen(
             }
         }
 
-        // About PriSMS & open-source licenses entry
+        // Navigation row: About PriSMS & open-source licenses (kept under Settings)
         item {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onOpenAbout)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Info,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "About PriSMS",
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                        Text(
-                            text = "v${BuildConfig.VERSION_NAME} • Open-source licenses & credits",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = "Open About",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
+            SettingsNavRow(
+                icon = Icons.Default.Info,
+                iconTint = MaterialTheme.colorScheme.primary,
+                title = "About PriSMS",
+                subtitle = "v${BuildConfig.VERSION_NAME} • Open-source licenses & privacy",
+                onClick = onOpenAbout
+            )
         }
 
         // Version footer
@@ -874,35 +766,6 @@ fun SettingsScreen(
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)
             )
         }
-    }
-
-    if (showBlockDialog) {
-        var sender by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showBlockDialog = false },
-            title = { Text("Block Sender") },
-            text = {
-                OutlinedTextField(
-                    value = sender,
-                    onValueChange = { sender = it },
-                    label = { Text("Header or phone number") },
-                    placeholder = { Text("AD-SPAMMY-P") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                Button(onClick = {
-                    if (sender.isNotBlank()) {
-                        onBlockSender(sender.trim())
-                        showBlockDialog = false
-                    }
-                }) { Text("Block") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showBlockDialog = false }) { Text("Cancel") }
-            }
-        )
     }
 
     if (showConfirmCleanup) {
@@ -925,6 +788,63 @@ fun SettingsScreen(
                 TextButton(onClick = { showConfirmCleanup = false }) { Text("Cancel") }
             }
         )
+    }
+}
+
+@Composable
+private fun SettingsNavRow(
+    icon: ImageVector,
+    iconTint: Color,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(iconTint.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = "Open $title",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 
