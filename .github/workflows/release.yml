@@ -15,7 +15,6 @@ jobs:
     runs-on: ubuntu-latest
 
     env:
-      PRISMS_KEYSTORE_PATH: ${{ runner.temp }}/upload-keystore.jks
       PRISMS_KEYSTORE_PASSWORD: ${{ secrets.PRISMS_KEYSTORE_PASSWORD }}
       PRISMS_KEY_ALIAS: ${{ secrets.PRISMS_KEY_ALIAS }}
       PRISMS_KEY_PASSWORD: ${{ secrets.PRISMS_KEY_PASSWORD }}
@@ -23,6 +22,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Configure temporary keystore path
+        run: echo "PRISMS_KEYSTORE_PATH=${RUNNER_TEMP}/upload-keystore.jks" >> "$GITHUB_ENV"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
