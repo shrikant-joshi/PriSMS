@@ -195,6 +195,42 @@ object NotificationHelper {
         )
     }
 
+    private fun sharePending(
+        context: Context,
+        requestCode: Int,
+        text: String
+    ): PendingIntent {
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        val chooser = Intent.createChooser(sendIntent, "Share via").apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            chooser,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun dialPending(
+        context: Context,
+        requestCode: Int,
+        number: String
+    ): PendingIntent {
+        val dialIntent = Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:$number")).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            dialIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
     fun showIncomingSmsNotification(
         context: Context,
         smsId: Long,
@@ -379,10 +415,39 @@ object NotificationHelper {
                 }
 
                 NotificationKind.DEBIT,
-                NotificationKind.CREDIT,
-                NotificationKind.BALANCE -> {
+                NotificationKind.CREDIT -> {
                     val copyVal = smartSummary.primaryCopyValue
                     val copyLabel = smartSummary.primaryCopyLabel ?: "Amount"
+                    if (!copyVal.isNullOrBlank()) {
+                        val (bg, fg) = buttonStyleFor(smartSummary)
+                        val btn = InlineAction(R.drawable.ic_notif_copy, bg, fg, "Copy $copyLabel", makeCopyValuePending(copyVal, copyLabel))
+                        collapsedInline += btn
+                        expandedInline += btn
+                    }
+                    val shareText = smartSummary.shareText
+                    if (!shareText.isNullOrBlank()) {
+                        val shareBtn = InlineAction(
+                            R.drawable.ic_notif_share,
+                            R.drawable.notif_btn_sky,
+                            R.color.notif_sky_fg,
+                            "Share summary",
+                            sharePending(context, notificationId + 17, shareText)
+                        )
+                        collapsedInline += shareBtn
+                        expandedInline += shareBtn
+                    } else if (smsId > 0) {
+                        val starBtn = InlineAction(R.drawable.ic_notif_star, R.drawable.notif_btn_amber, R.color.notif_amber_fg, "Star message", makeStarPending())
+                        collapsedInline += starBtn
+                        expandedInline += starBtn
+                    }
+                    if (prefs.actionRemindLater) {
+                        slot2Pill = BottomPill("Remind +1h", R.drawable.notif_btn_sky, R.color.notif_sky_fg, makeRemindPending(6, now + TimeUnit.HOURS.toMillis(1), "1 hour"))
+                    }
+                }
+
+                NotificationKind.BALANCE -> {
+                    val copyVal = smartSummary.primaryCopyValue
+                    val copyLabel = smartSummary.primaryCopyLabel ?: "Balance"
                     if (!copyVal.isNullOrBlank()) {
                         val (bg, fg) = buttonStyleFor(smartSummary)
                         val btn = InlineAction(R.drawable.ic_notif_copy, bg, fg, "Copy $copyLabel", makeCopyValuePending(copyVal, copyLabel))
@@ -475,9 +540,118 @@ object NotificationHelper {
                     }
                 }
 
-                NotificationKind.MOVIE,
-                NotificationKind.APPOINTMENT,
-                NotificationKind.DELIVERY,
+                NotificationKind.MOVIE -> {
+                    val startMs = smartSummary.eventStartMillis
+                    if (startMs != null && startMs > now - TimeUnit.HOURS.toMillis(6)) {
+                        val calBtn = InlineAction(
+                            R.drawable.ic_notif_calendar,
+                            R.drawable.notif_btn_teal,
+                            R.color.notif_teal_fg,
+                            "Add to Calendar",
+                            calendarPending(context, notificationId + 13, smartSummary.eventTitle ?: smartSummary.headline, startMs, smartSummary.eventLocation, body)
+                        )
+                        collapsedInline += calBtn
+                        expandedInline += calBtn
+                    }
+                    val shareText = smartSummary.shareText
+                    if (!shareText.isNullOrBlank()) {
+                        val shareBtn = InlineAction(
+                            R.drawable.ic_notif_share,
+                            R.drawable.notif_btn_sky,
+                            R.color.notif_sky_fg,
+                            "Share movie details",
+                            sharePending(context, notificationId + 17, shareText)
+                        )
+                        collapsedInline += shareBtn
+                        expandedInline += shareBtn
+                    } else if (smsId > 0) {
+                        val starBtn = InlineAction(R.drawable.ic_notif_star, R.drawable.notif_btn_amber, R.color.notif_amber_fg, "Star message", makeStarPending())
+                        collapsedInline += starBtn
+                        expandedInline += starBtn
+                    }
+                    if (prefs.actionRemindLater) {
+                        val twoHoursBefore = startMs?.minus(TimeUnit.HOURS.toMillis(2))
+                        slot2Pill = if (twoHoursBefore != null && twoHoursBefore > now + TimeUnit.MINUTES.toMillis(15)) {
+                            BottomPill("Remind 2h", R.drawable.notif_btn_sky, R.color.notif_sky_fg, makeRemindPending(16, twoHoursBefore, "2h before"))
+                        } else {
+                            BottomPill("Remind +1h", R.drawable.notif_btn_sky, R.color.notif_sky_fg, makeRemindPending(6, now + TimeUnit.HOURS.toMillis(1), "1 hour"))
+                        }
+                    }
+                }
+
+                NotificationKind.DELIVERY -> {
+                    val delOtp = smartSummary.primaryCopyValue
+                    if (!delOtp.isNullOrBlank()) {
+                        val copyBtn = InlineAction(
+                            R.drawable.ic_notif_copy,
+                            R.drawable.notif_btn_teal,
+                            R.color.notif_teal_fg,
+                            "Copy OTP",
+                            makeCopyValuePending(delOtp, "Delivery OTP")
+                        )
+                        collapsedInline += copyBtn
+                        expandedInline += copyBtn
+                    }
+                    val dialNum = smartSummary.dialNumber
+                    if (!dialNum.isNullOrBlank() && prefs.actionCall) {
+                        val callBtn = InlineAction(
+                            R.drawable.ic_notif_call,
+                            R.drawable.notif_btn_emerald,
+                            R.color.notif_emerald_fg,
+                            "Call delivery contact",
+                            dialPending(context, notificationId + 18, dialNum)
+                        )
+                        collapsedInline += callBtn
+                        expandedInline += callBtn
+                    } else if (collapsedInline.isEmpty() && smsId > 0) {
+                        val starBtn = InlineAction(R.drawable.ic_notif_star, R.drawable.notif_btn_amber, R.color.notif_amber_fg, "Star message", makeStarPending())
+                        collapsedInline += starBtn
+                        expandedInline += starBtn
+                    }
+                    if (prefs.actionRemindLater) {
+                        slot2Pill = BottomPill("Remind +1h", R.drawable.notif_btn_sky, R.color.notif_sky_fg, makeRemindPending(6, now + TimeUnit.HOURS.toMillis(1), "1 hour"))
+                    }
+                }
+
+                NotificationKind.APPOINTMENT -> {
+                    val startMs = smartSummary.eventStartMillis
+                    if (startMs != null && startMs > now - TimeUnit.HOURS.toMillis(6)) {
+                        val calBtn = InlineAction(
+                            R.drawable.ic_notif_calendar,
+                            R.drawable.notif_btn_teal,
+                            R.color.notif_teal_fg,
+                            "Add to Calendar",
+                            calendarPending(context, notificationId + 13, smartSummary.eventTitle ?: smartSummary.headline, startMs, smartSummary.eventLocation, body)
+                        )
+                        collapsedInline += calBtn
+                        expandedInline += calBtn
+                    }
+                    val dialNum = smartSummary.dialNumber
+                    if (!dialNum.isNullOrBlank() && prefs.actionCall) {
+                        val callBtn = InlineAction(
+                            R.drawable.ic_notif_call,
+                            R.drawable.notif_btn_emerald,
+                            R.color.notif_emerald_fg,
+                            "Call",
+                            dialPending(context, notificationId + 18, dialNum)
+                        )
+                        collapsedInline += callBtn
+                        expandedInline += callBtn
+                    } else if (smsId > 0) {
+                        val starBtn = InlineAction(R.drawable.ic_notif_star, R.drawable.notif_btn_amber, R.color.notif_amber_fg, "Star message", makeStarPending())
+                        collapsedInline += starBtn
+                        expandedInline += starBtn
+                    }
+                    if (prefs.actionRemindLater) {
+                        val twoHoursBefore = startMs?.minus(TimeUnit.HOURS.toMillis(2))
+                        slot2Pill = if (twoHoursBefore != null && twoHoursBefore > now + TimeUnit.MINUTES.toMillis(15)) {
+                            BottomPill("Remind 2h", R.drawable.notif_btn_sky, R.color.notif_sky_fg, makeRemindPending(16, twoHoursBefore, "2h before"))
+                        } else {
+                            BottomPill("Remind +1h", R.drawable.notif_btn_sky, R.color.notif_sky_fg, makeRemindPending(6, now + TimeUnit.HOURS.toMillis(1), "1 hour"))
+                        }
+                    }
+                }
+
                 NotificationKind.REMINDER -> {
                     if (smsId > 0) {
                         val starBtn = InlineAction(R.drawable.ic_notif_star, R.drawable.notif_btn_amber, R.color.notif_amber_fg, "Star message", makeStarPending())
@@ -781,11 +955,22 @@ object NotificationHelper {
                 expandedInline = listOfNotNull(copyBtn)
             }
             SampleNotificationPreset.DEBIT,
-            SampleNotificationPreset.CREDIT,
-            SampleNotificationPreset.BALANCE -> {
+            SampleNotificationPreset.CREDIT -> {
                 val list = listOfNotNull(
                     sampleCopyPending?.let {
                         InlineAction(R.drawable.ic_notif_copy, btnBg, btnFg, "Copy ${summary.primaryCopyLabel ?: "Amount"}", it)
+                    },
+                    summary.shareText?.let { text ->
+                        InlineAction(R.drawable.ic_notif_share, R.drawable.notif_btn_sky, R.color.notif_sky_fg, "Share summary", sharePending(context, notificationId + 103, text))
+                    }
+                )
+                collapsedInline = list
+                expandedInline = list
+            }
+            SampleNotificationPreset.BALANCE -> {
+                val list = listOfNotNull(
+                    sampleCopyPending?.let {
+                        InlineAction(R.drawable.ic_notif_copy, btnBg, btnFg, "Copy ${summary.primaryCopyLabel ?: "Balance"}", it)
                     },
                     InlineAction(R.drawable.ic_notif_star, R.drawable.notif_btn_amber, R.color.notif_amber_fg, "Star (sample)", sampleDismissPending)
                 )
@@ -828,12 +1013,62 @@ object NotificationHelper {
                 collapsedInline = list
                 expandedInline = list
             }
+            SampleNotificationPreset.MOVIE -> {
+                val list = listOfNotNull(
+                    summary.eventStartMillis?.let { startMs ->
+                        InlineAction(
+                            R.drawable.ic_notif_calendar,
+                            R.drawable.notif_btn_teal,
+                            R.color.notif_teal_fg,
+                            "Add to Calendar",
+                            calendarPending(context, notificationId + 102, summary.eventTitle ?: summary.headline, startMs, summary.eventLocation, summary.subtitle)
+                        )
+                    },
+                    summary.shareText?.let { text ->
+                        InlineAction(R.drawable.ic_notif_share, R.drawable.notif_btn_sky, R.color.notif_sky_fg, "Share movie details", sharePending(context, notificationId + 103, text))
+                    }
+                )
+                collapsedInline = list
+                expandedInline = list
+            }
+            SampleNotificationPreset.DELIVERY -> {
+                val list = listOfNotNull(
+                    sampleCopyPending?.let {
+                        InlineAction(R.drawable.ic_notif_copy, R.drawable.notif_btn_teal, R.color.notif_teal_fg, "Copy OTP", it)
+                    },
+                    summary.dialNumber?.let { num ->
+                        InlineAction(R.drawable.ic_notif_call, R.drawable.notif_btn_emerald, R.color.notif_emerald_fg, "Call delivery", dialPending(context, notificationId + 104, num))
+                    }
+                )
+                collapsedInline = list
+                expandedInline = list
+            }
+            SampleNotificationPreset.APPOINTMENT -> {
+                val list = listOfNotNull(
+                    summary.eventStartMillis?.let { startMs ->
+                        InlineAction(
+                            R.drawable.ic_notif_calendar,
+                            R.drawable.notif_btn_teal,
+                            R.color.notif_teal_fg,
+                            "Add to Calendar",
+                            calendarPending(context, notificationId + 102, summary.eventTitle ?: summary.headline, startMs, null, summary.subtitle)
+                        )
+                    },
+                    summary.dialNumber?.let { num ->
+                        InlineAction(R.drawable.ic_notif_call, R.drawable.notif_btn_emerald, R.color.notif_emerald_fg, "Call", dialPending(context, notificationId + 104, num))
+                    }
+                )
+                collapsedInline = list
+                expandedInline = list
+            }
         }
 
         val middlePill: BottomPill? = when (sample) {
             SampleNotificationPreset.OTP -> null
             SampleNotificationPreset.BILL -> BottomPill("Due day", R.drawable.notif_btn_amber, R.color.notif_amber_fg, sampleDismissPending)
-            SampleNotificationPreset.TRAVEL -> BottomPill("Remind 2h", R.drawable.notif_btn_sky, R.color.notif_sky_fg, sampleDismissPending)
+            SampleNotificationPreset.TRAVEL,
+            SampleNotificationPreset.MOVIE,
+            SampleNotificationPreset.APPOINTMENT -> BottomPill("Remind 2h", R.drawable.notif_btn_sky, R.color.notif_sky_fg, sampleDismissPending)
             else -> BottomPill("Remind +1h", R.drawable.notif_btn_sky, R.color.notif_sky_fg, sampleDismissPending)
         }
 
@@ -865,7 +1100,10 @@ object NotificationHelper {
         CREDIT("Credit"),
         BALANCE("Balance"),
         BILL("Bill"),
-        TRAVEL("Travel")
+        TRAVEL("Travel"),
+        MOVIE("Movie"),
+        DELIVERY("Delivery"),
+        APPOINTMENT("Appt")
     }
 
     fun buildSampleSummary(
@@ -888,7 +1126,7 @@ object NotificationHelper {
             SampleNotificationPreset.DEBIT -> TransactionSummaryExtractor.extract(
                 address = "AD-ICICIB-T",
                 displayName = "AD-ICICIB-T",
-                body = "INR 2,450.00 debited from A/C XX9012 via UPI to Zomato on 25-12-26. Avl Bal: INR 48,120.50.",
+                body = "INR 2,450.00 debited from A/C XX9012 via UPI to Zomato on 25-12-26. UPI Ref 436190823412. Avl Bal: INR 48,120.50.",
                 category = SmsCategory.TRANSACTIONS,
                 otpCode = null,
                 referenceTimeMillis = now,
@@ -898,7 +1136,7 @@ object NotificationHelper {
             SampleNotificationPreset.CREDIT -> TransactionSummaryExtractor.extract(
                 address = "VK-HDFCBK-T",
                 displayName = "VK-HDFCBK-T",
-                body = "Your A/c XX1234 is credited with INR 85,000.00 on 25-Dec-26 by NEFT from ACME Corp. Avl Bal: INR 1,12,450.00.",
+                body = "Your A/c XX1234 is credited with INR 85,000.00 on 25-Dec-26 by NEFT from ACME Corp. UTR HDFCN26123456. Avl Bal: INR 1,12,450.00.",
                 category = SmsCategory.TRANSACTIONS,
                 otpCode = null,
                 referenceTimeMillis = now,
@@ -930,6 +1168,36 @@ object NotificationHelper {
                 address = "AX-IRCTCI-T",
                 displayName = "AX-IRCTCI-T",
                 body = "PNR 4521897634 Train No 12952 confirmed for 29 Dec 2026 at 16:55 from MMCT to NDLS. Coach B4 Seat 22.",
+                category = SmsCategory.TRANSACTIONS,
+                otpCode = null,
+                referenceTimeMillis = now,
+                zoneId = zone,
+                use24Hour = use24Hour
+            )
+            SampleNotificationPreset.MOVIE -> TransactionSummaryExtractor.extract(
+                address = "BG-BMSHOW-S",
+                displayName = "BG-BMSHOW-S",
+                body = "Movie ticket confirmed! BookMyShow showtime on 30 Dec at 07:30 PM, PVR Orion Mall, Seat F12.",
+                category = SmsCategory.TRANSACTIONS,
+                otpCode = null,
+                referenceTimeMillis = now,
+                zoneId = zone,
+                use24Hour = use24Hour
+            )
+            SampleNotificationPreset.DELIVERY -> TransactionSummaryExtractor.extract(
+                address = "VM-AMAZON-S",
+                displayName = "VM-AMAZON-S",
+                body = "Your Amazon package is out for delivery today by 6 PM. Share OTP 4821 with agent at 9820011223.",
+                category = SmsCategory.TRANSACTIONS,
+                otpCode = "4821",
+                referenceTimeMillis = now,
+                zoneId = zone,
+                use24Hour = use24Hour
+            )
+            SampleNotificationPreset.APPOINTMENT -> TransactionSummaryExtractor.extract(
+                address = "VK-APOLLO-S",
+                displayName = "VK-APOLLO-S",
+                body = "Reminder: Appointment with Dr. Nair confirmed for 30 Dec at 11:00 AM. Call 080-45678901 to reschedule.",
                 category = SmsCategory.TRANSACTIONS,
                 otpCode = null,
                 referenceTimeMillis = now,

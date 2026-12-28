@@ -39,7 +39,9 @@ data class SmartNotificationSummary(
     val primaryCopyLabel: String? = null,
     val eventStartMillis: Long? = null,
     val eventTitle: String? = null,
-    val eventLocation: String? = null
+    val eventLocation: String? = null,
+    val shareText: String? = null,
+    val dialNumber: String? = null
 )
 
 object TransactionSummaryExtractor {
@@ -134,6 +136,12 @@ object TransactionSummaryExtractor {
         "complete", "verify", "login", "netbanking", "upi", "imps", "neft", "rtgs"
     )
 
+    // UPI / UTR / RRN reference code extractors
+    private val upiRefRegex = Regex(
+        pattern = "\\b(utr|upi\\s*ref(?:\\s*no\\.?)?|rrn|ref(?:\\s*no\\.?|\\s*id|#)?|txn\\s*(?:id|ref))\\s*[:\\-#]?\\s*([A-Za-z0-9]{6,22})\\b",
+        option = RegexOption.IGNORE_CASE
+    )
+
     // OTP metadata patterns
     private val otpValidityRegex = Regex(
         pattern = "\\b(?:valid(?:ity)?\\s+(?:for|is|:)?|expires?\\s+in|expiring\\s+in)\\s*([0-9]{1,3})\\s*(min(?:ute)?s?|mins|sec(?:ond)?s?|secs|hr(?:s|ours?)?)\\b",
@@ -144,7 +152,7 @@ object TransactionSummaryExtractor {
         Regex("\\b(?:is\\s+(?:your|the)\\s+(?:[\\w-]+\\s+){0,2}(?:otp|verification\\s+code|security\\s+code|login\\s+code|passcode))\\s+(?:for|to)\\s+([^.,;\\n]{2,36})", RegexOption.IGNORE_CASE)
     )
 
-    // Travel, Movie, Delivery extra extractors
+    // Travel, Movie, Delivery, Appointment extra extractors
     private val routeRegex = Regex("\\bfrom\\s+([A-Z]{3,4})\\s+to\\s+([A-Z]{3,4})\\b")
     private val flightRouteRegex = Regex("\\b([A-Z]{3})\\s*(?:to|->|→|-)\\s*([A-Z]{3})\\b")
     private val trainNoRegex = Regex("\\btrain\\s*(?:no\\.?|number|#)?\\s*([0-9]{4,5})\\b", RegexOption.IGNORE_CASE)
@@ -153,9 +161,11 @@ object TransactionSummaryExtractor {
     private val seatOnlyRegex = Regex("\\bseat\\s*(?:no\\.?|#|:)?\\s*([A-Z][0-9]{1,3}|[0-9]{1,3}[A-Z]?)\\b", RegexOption.IGNORE_CASE)
     private val movieVenueRegex = Regex("(?:am|pm|[0-2][0-9]:[0-5][0-9])\\s*,\\s*([^.,\\n]{3,34})", RegexOption.IGNORE_CASE)
     private val deliveryEtaRegex = Regex("\\b((?:today|tomorrow)\\s+(?:by|before|between)\\s+[0-9]{1,2}(?::[0-5][0-9])?\\s*(?:am|pm)?|by\\s+[0-9]{1,2}(?::[0-5][0-9])?\\s*(?:am|pm))\\b", RegexOption.IGNORE_CASE)
+    private val deliveryOtpRegex = Regex("\\b(?:otp|pin|code)\\s*(?:is|:|-)?\\s*([0-9]{4,8})\\b", RegexOption.IGNORE_CASE)
     private val billerBeforeBillRegex = Regex("\\byour\\s+([A-Za-z0-9& ]{2,28}?\\s+(?:broadband|electricity|power|gas|water|postpaid|mobile|credit\\s+card|wifi|dth|insurance|loan|emi))\\s+bill\\b", RegexOption.IGNORE_CASE)
-
-    // Boilerplate truncation for generic transactional fallback
+    private val dialNumberRegex = Regex(
+        pattern = "(?:\\+?91[\\s-]?)?([6-9][0-9]{9})\\b|\\b(1800[\\s-]?[0-9]{3}[\\s-]?[0-9]{4})\\b|\\b(0[1-9][0-9]{1,3}[\\s-][0-9]{6,8})\\b"
+    )
     private val boilerplateTailRegex = Regex(
         pattern = "(?:\\s*\\.\\s*|\\s+)(?:not\\s+you\\?|if\\s+(?:not|this\\s+was\\s+not)|to\\s+report|to\\s+block|sms\\s+block|please\\s+call|call\\s+1800|for\\s+any\\s+quer|for\\s+assistance|download\\s+(?:the\\s+)?app|t&c\\s*apply|terms\\s+and\\s+conditions|do\\s+not\\s+share|never\\s+share|warm\\s+regards|https?://\\S+).*$",
         option = RegexOption.IGNORE_CASE
@@ -196,8 +206,23 @@ object TransactionSummaryExtractor {
         if (body.isBlank()) return null
         val sender = cleanSenderLabel(displayName, address)
 
-        // 1. OTP notifications always get the hero code card
+        val effectiveReminder = parsedReminder ?: SmartReminderParser.parse(address, body, referenceTimeMillis, zoneId)
+        val lower = body.lowercase(Locale.US)
+
+        // 1. Delivery SMS containing a delivery OTP gets the richer DELIVERY card (Copy OTP + Call)
         if (!otpCode.isNullOrBlank()) {
+            val isDeliveryOtp = effectiveReminder?.type == ReminderType.DELIVERY &&
+                (lower.contains("delivery") || lower.contains("package") || lower.contains("courier") || lower.contains("shipment"))
+            if (isDeliveryOtp && category != SmsCategory.PERSONAL && category != SmsCategory.PROMOTIONS && category != SmsCategory.BLOCKED) {
+                return buildReminderBasedSummary(
+                    sender = sender,
+                    body = body,
+                    reminder = effectiveReminder!!,
+                    zoneId = zoneId,
+                    use24Hour = use24Hour,
+                    explicitOtp = otpCode
+                )
+            }
             return buildOtpSummary(sender, body, otpCode)
         }
 
@@ -205,9 +230,6 @@ object TransactionSummaryExtractor {
         if (category == SmsCategory.PERSONAL || category == SmsCategory.PROMOTIONS || category == SmsCategory.BLOCKED) {
             return null
         }
-
-        val effectiveReminder = parsedReminder ?: SmartReminderParser.parse(address, body, referenceTimeMillis, zoneId)
-        val lower = body.lowercase(Locale.US)
 
         // 2. Actionable Bills, Travel, Movies, Deliveries, Appointments
         if (effectiveReminder != null) {
@@ -241,6 +263,7 @@ object TransactionSummaryExtractor {
 
         val accountInfo = extractAccountOrCard(body)
         val rail = detectRail(body)
+        val refPair = extractUpiRef(body)
 
         val isBillPaid = billPaymentReceiptRegex.containsMatchIn(body)
         val isRefund = refundRegex.containsMatchIn(body)
@@ -295,6 +318,9 @@ object TransactionSummaryExtractor {
                 } else if (limitAmount != null) {
                     add("Limit" to limitAmount)
                 }
+                if (refPair != null) {
+                    add(refPair)
+                }
             }
 
             val title = buildString {
@@ -306,7 +332,16 @@ object TransactionSummaryExtractor {
                 accountInfo?.let { add(it.second) }
                 if (balanceAmount != null) add("Bal $balanceAmount")
                 else if (limitAmount != null) add("Avail $limitAmount")
+                refPair?.let { add("${it.first} ${it.second}") }
             }.joinToString(" • ").ifBlank { stripBoilerplate(body) }
+
+            val shareSummary = buildList {
+                add("$txnAmount $suffix")
+                merchant?.let { add((if (isCredit) "from " else "to ") + it) }
+                rail?.let { add("via $it") }
+                accountInfo?.let { add(it.second) }
+                refPair?.let { add("${it.first}: ${it.second}") }
+            }.joinToString(" • ")
 
             return SmartNotificationSummary(
                 kind = kind,
@@ -319,7 +354,8 @@ object TransactionSummaryExtractor {
                 fallbackTitle = title,
                 fallbackText = fallbackText,
                 primaryCopyValue = copyableAmount(txnAmount),
-                primaryCopyLabel = "Amount"
+                primaryCopyLabel = "Amount",
+                shareText = shareSummary
             )
         }
 
@@ -521,7 +557,8 @@ object TransactionSummaryExtractor {
         body: String,
         reminder: ParsedReminder,
         zoneId: ZoneId,
-        use24Hour: Boolean
+        use24Hour: Boolean,
+        explicitOtp: String? = null
     ): SmartNotificationSummary {
         val lower = body.lowercase(Locale.US)
         val dueLabel = formatDueShort(reminder.dueAtMillis, zoneId, use24Hour)
@@ -624,6 +661,11 @@ object TransactionSummaryExtractor {
                     venue?.let { add("Venue" to it) }
                     seat?.let { add("Seat" to it) }
                 }
+                val share = buildList {
+                    add("Movie: $headline")
+                    if (dueLabel.isNotBlank()) add(dueLabel)
+                    seat?.let { add(it) }
+                }.joinToString(" • ")
                 SmartNotificationSummary(
                     kind = NotificationKind.MOVIE,
                     badgeLabel = "MOVIE",
@@ -633,7 +675,11 @@ object TransactionSummaryExtractor {
                     subtitle = subtitle,
                     detailRows = rows,
                     fallbackTitle = "Movie: $headline • $dueLabel",
-                    fallbackText = subtitle
+                    fallbackText = subtitle,
+                    eventStartMillis = reminder.dueAtMillis.takeIf { it > 0L },
+                    eventTitle = "Movie at $headline",
+                    eventLocation = venue,
+                    shareText = share
                 )
             }
 
@@ -647,10 +693,14 @@ object TransactionSummaryExtractor {
                 val eta = deliveryEtaRegex.find(body)?.groupValues?.get(1)
                     ?.replaceFirstChar { it.titlecase(Locale.US) }
                     ?: dueLabel
+                val delOtp = explicitOtp?.takeIf { it.isNotBlank() }
+                    ?: deliveryOtpRegex.find(body)?.groupValues?.get(1)
+                val dial = extractDialNumber(body)
                 val rows = buildList {
                     add("Status" to status)
                     add("ETA" to eta)
-                    add("From" to sender)
+                    if (delOtp != null) add("OTP" to delOtp)
+                    else add("From" to sender)
                 }
                 SmartNotificationSummary(
                     kind = NotificationKind.DELIVERY,
@@ -658,16 +708,20 @@ object TransactionSummaryExtractor {
                     senderLabel = sender,
                     headline = status,
                     headlineSuffix = eta,
-                    subtitle = "$sender • $eta",
+                    subtitle = listOfNotNull(sender, delOtp?.let { "OTP $it" } ?: eta).joinToString(" • "),
                     detailRows = rows,
                     fallbackTitle = "$status • $sender",
-                    fallbackText = eta
+                    fallbackText = listOfNotNull(eta, delOtp?.let { "OTP $it" }).joinToString(" • "),
+                    primaryCopyValue = delOtp,
+                    primaryCopyLabel = if (delOtp != null) "OTP" else null,
+                    dialNumber = dial
                 )
             }
 
             ReminderType.APPOINTMENT, ReminderType.CUSTOM -> {
                 val label = if (lower.contains("check-in") || lower.contains("hotel")) "Check-in" else "Appointment"
                 val cleaned = stripBoilerplate(body)
+                val dial = extractDialNumber(body)
                 SmartNotificationSummary(
                     kind = NotificationKind.APPOINTMENT,
                     badgeLabel = if (label == "Check-in") "CHECK-IN" else "APPT",
@@ -677,9 +731,38 @@ object TransactionSummaryExtractor {
                     subtitle = cleaned.take(56),
                     detailRows = listOf("When" to dueLabel, "Details" to cleaned.take(64)),
                     fallbackTitle = "$label • $sender",
-                    fallbackText = "$dueLabel • ${cleaned.take(60)}"
+                    fallbackText = "$dueLabel • ${cleaned.take(60)}",
+                    eventStartMillis = reminder.dueAtMillis.takeIf { it > 0L },
+                    eventTitle = "$label • $sender",
+                    dialNumber = dial
                 )
             }
+        }
+    }
+
+    private fun extractUpiRef(body: String): Pair<String, String>? {
+        val match = upiRefRegex.find(body) ?: return null
+        val rawLabel = match.groupValues[1].lowercase(Locale.US)
+        val value = match.groupValues[2].trim()
+        if (value.length < 6) return null
+        val label = when {
+            rawLabel.contains("utr") -> "UTR"
+            rawLabel.contains("upi") -> "UPI Ref"
+            rawLabel.contains("rrn") -> "RRN"
+            else -> "Ref"
+        }
+        return label to value
+    }
+
+    private fun extractDialNumber(body: String): String? {
+        val match = dialNumberRegex.find(body) ?: return null
+        val raw = listOf(match.groupValues[1], match.groupValues[2], match.groupValues[3])
+            .firstOrNull { it.isNotBlank() } ?: return null
+        val digits = raw.filter { it.isDigit() }
+        return when {
+            digits.length == 10 && digits.first() in '6'..'9' -> digits
+            digits.length >= 10 -> digits
+            else -> null
         }
     }
 

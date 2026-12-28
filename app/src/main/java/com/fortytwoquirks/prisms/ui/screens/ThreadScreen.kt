@@ -75,9 +75,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.fortytwoquirks.prisms.domain.MessageLinkHelper
 import com.fortytwoquirks.prisms.domain.ReminderType
 import com.fortytwoquirks.prisms.domain.SimSelectionHelper
 import com.fortytwoquirks.prisms.domain.SimSlotInfo
@@ -470,6 +478,7 @@ fun ThreadScreen(
                     isSelected = isSelected,
                     isHighlighted = msg.id == pulsedMessageId,
                     simLabel = simLabel,
+                    linksEnabled = !selectionMode,
                     onTap = {
                         if (selectionMode) {
                             selectedMessageIds = if (isSelected) selectedMessageIds - msg.id
@@ -486,6 +495,7 @@ fun ThreadScreen(
                         copyToClipboard(context, "OTP", otp)
                         onCopyToast("Copied OTP $otp")
                     },
+                    onLinkError = { onCopyToast("Unable to open link") },
                     onRetry = { onRetryFailedMessage(msg) }
                 )
             }
@@ -712,11 +722,14 @@ private fun MessageBubble(
     isSelected: Boolean,
     isHighlighted: Boolean = false,
     simLabel: String? = null,
+    linksEnabled: Boolean = true,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
     onCopyOtp: (String) -> Unit,
+    onLinkError: () -> Unit = {},
     onRetry: () -> Unit = {}
 ) {
+    val context = LocalContext.current
     val isIncoming = msg.isIncoming
     val baseBubbleColor = when {
         isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
@@ -741,6 +754,50 @@ private fun MessageBubble(
         isSelected -> MaterialTheme.colorScheme.onBackground
         isIncoming -> MaterialTheme.colorScheme.onSurface
         else -> MaterialTheme.colorScheme.onPrimaryContainer
+    }
+    val linkColor = if (isIncoming) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimaryContainer
+    val detectedLinks = remember(msg.body) { MessageLinkHelper.findLinks(msg.body) }
+    val annotatedBody = remember(msg.body, detectedLinks, linkColor, linksEnabled) {
+        buildAnnotatedString {
+            append(msg.body)
+            detectedLinks.forEach { link ->
+                if (linksEnabled) {
+                    addLink(
+                        LinkAnnotation.Url(
+                            url = link.url,
+                            styles = TextLinkStyles(
+                                style = SpanStyle(
+                                    color = linkColor,
+                                    fontWeight = FontWeight.Medium,
+                                    textDecoration = TextDecoration.Underline
+                                )
+                            ),
+                            linkInteractionListener = {
+                                val opened = runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(link.url)).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                    )
+                                }.isSuccess
+                                if (!opened) onLinkError()
+                            }
+                        ),
+                        start = link.start,
+                        end = link.end
+                    )
+                } else {
+                    addStyle(
+                        SpanStyle(
+                            color = linkColor,
+                            textDecoration = TextDecoration.Underline
+                        ),
+                        start = link.start,
+                        end = link.end
+                    )
+                }
+            }
+        }
     }
 
     Column(
@@ -788,7 +845,7 @@ private fun MessageBubble(
             ) {
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                 Text(
-                    text = msg.body,
+                    text = annotatedBody,
                     style = MaterialTheme.typography.bodyLarge,
                     color = textColor
                 )

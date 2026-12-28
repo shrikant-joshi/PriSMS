@@ -1,6 +1,7 @@
 package com.fortytwoquirks.prisms
 
 import com.fortytwoquirks.prisms.domain.AvatarLabelHelper
+import com.fortytwoquirks.prisms.domain.MessageLinkHelper
 import com.fortytwoquirks.prisms.domain.NotificationKind
 import com.fortytwoquirks.prisms.domain.OtpExtractor
 import com.fortytwoquirks.prisms.domain.ReminderType
@@ -562,5 +563,89 @@ class SmsDomainTests {
             "SIM 1",
             SimSelectionHelper.shortLabel(SimSlotInfo(1, 0, "SIM 1", "No Service"))
         )
+    }
+
+    @Test
+    fun messageLinkHelper_detectsUrlsAndAvoidsFalsePositives() {
+        val sample = "Track at https://amzn.in/d/abc123. Also visit www.prisms.app, or bit.ly/3xY! Pay Rs. 1,178 to Dr. Priya or mail hi@example.com."
+        val links = MessageLinkHelper.findLinks(sample)
+        assertEquals(3, links.size)
+        assertEquals("https://amzn.in/d/abc123", links[0].url)
+        assertEquals("https://amzn.in/d/abc123", sample.substring(links[0].start, links[0].end))
+        assertEquals("https://www.prisms.app", links[1].url)
+        assertEquals("www.prisms.app", sample.substring(links[1].start, links[1].end))
+        assertEquals("https://bit.ly/3xY", links[2].url)
+        assertEquals("bit.ly/3xY", sample.substring(links[2].start, links[2].end))
+
+        assertTrue(MessageLinkHelper.findLinks("Amount Rs. 500.50 due on 28/12. Call Dr. Nair.").isEmpty())
+    }
+
+    @Test
+    fun transactionSummary_phase2ExtractsRefShareCalendarOtpAndDial() {
+        val debit = TransactionSummaryExtractor.extract(
+            address = "AD-ICICIB-T",
+            displayName = "AD-ICICIB-T",
+            body = "INR 2,450.00 debited from A/C XX9012 via UPI to Zomato on 25-12-26. UPI Ref 436190823412. Avl Bal: INR 48,120.50.",
+            category = SmsCategory.TRANSACTIONS,
+            otpCode = null,
+            referenceTimeMillis = refMillis,
+            zoneId = zone
+        )!!
+        assertTrue(debit.detailRows.any { it.first == "UPI Ref" && it.second == "436190823412" })
+        assertNotNull(debit.shareText)
+        assertTrue(debit.shareText!!.contains("436190823412"))
+
+        val credit = TransactionSummaryExtractor.extract(
+            address = "VK-HDFCBK-T",
+            displayName = "VK-HDFCBK-T",
+            body = "Your A/c XX1234 is credited with INR 85,000.00 by NEFT from ACME Corp. UTR HDFCN26123456. Avl Bal INR 1,12,450.00.",
+            category = SmsCategory.TRANSACTIONS,
+            otpCode = null,
+            referenceTimeMillis = refMillis,
+            zoneId = zone
+        )!!
+        assertTrue(credit.detailRows.any { it.first == "UTR" && it.second == "HDFCN26123456" })
+        assertNotNull(credit.shareText)
+
+        val movie = TransactionSummaryExtractor.extract(
+            address = "BG-BMSHOW-S",
+            displayName = "BG-BMSHOW-S",
+            body = "Movie ticket confirmed! BookMyShow showtime on 30 Dec at 07:30 PM, PVR Orion Mall, Seat F12.",
+            category = SmsCategory.TRANSACTIONS,
+            otpCode = null,
+            referenceTimeMillis = refMillis,
+            zoneId = zone
+        )!!
+        assertEquals(NotificationKind.MOVIE, movie.kind)
+        assertNotNull(movie.eventStartMillis)
+        assertEquals("PVR Orion Mall", movie.eventLocation)
+        assertTrue(movie.shareText!!.contains("Seat F12"))
+
+        val deliveryOtp = TransactionSummaryExtractor.extract(
+            address = "VM-AMAZON-S",
+            displayName = "VM-AMAZON-S",
+            body = "Your Amazon package is out for delivery today by 6 PM. Share OTP 4821 with agent at 9820011223.",
+            category = SmsCategory.TRANSACTIONS,
+            otpCode = "4821",
+            referenceTimeMillis = refMillis,
+            zoneId = zone
+        )!!
+        assertEquals(NotificationKind.DELIVERY, deliveryOtp.kind)
+        assertEquals("4821", deliveryOtp.primaryCopyValue)
+        assertEquals("OTP", deliveryOtp.primaryCopyLabel)
+        assertEquals("9820011223", deliveryOtp.dialNumber)
+
+        val appt = TransactionSummaryExtractor.extract(
+            address = "VK-APOLLO-S",
+            displayName = "VK-APOLLO-S",
+            body = "Reminder: Appointment with Dr. Nair confirmed for 30 Dec at 11:00 AM. Call 080-45678901 to reschedule.",
+            category = SmsCategory.TRANSACTIONS,
+            otpCode = null,
+            referenceTimeMillis = refMillis,
+            zoneId = zone
+        )!!
+        assertEquals(NotificationKind.APPOINTMENT, appt.kind)
+        assertNotNull(appt.eventStartMillis)
+        assertEquals("08045678901", appt.dialNumber)
     }
 }

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.ExpandLess
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Swipe
 import androidx.compose.material.icons.filled.Unarchive
@@ -1104,10 +1106,23 @@ private fun SmartNotificationPreviewCard(
 
     val inlinePreviewIcons: List<Pair<ImageVector, Color>> = when (summary.kind) {
         NotificationKind.OTP -> listOf(Icons.Default.ContentCopy to AppPalette.Sky)
-        NotificationKind.DEBIT, NotificationKind.CREDIT, NotificationKind.BALANCE ->
+        NotificationKind.DEBIT, NotificationKind.CREDIT ->
+            listOf(Icons.Default.ContentCopy to accent, Icons.Default.Share to AppPalette.Sky)
+        NotificationKind.BALANCE ->
             listOf(Icons.Default.ContentCopy to accent, Icons.Outlined.StarOutline to AppPalette.Amber)
         NotificationKind.BILL_DUE -> listOf(Icons.Default.ContentCopy to AppPalette.Amber, Icons.Default.Event to AppPalette.Teal)
         NotificationKind.TRAVEL -> listOf(Icons.Default.ContentCopy to AppPalette.Sky, Icons.Default.Event to AppPalette.Teal)
+        NotificationKind.MOVIE -> listOf(Icons.Default.Event to AppPalette.Teal, Icons.Default.Share to AppPalette.Sky)
+        NotificationKind.DELIVERY -> buildList {
+            if (!summary.primaryCopyValue.isNullOrBlank()) add(Icons.Default.ContentCopy to AppPalette.Teal)
+            if (!summary.dialNumber.isNullOrBlank()) add(Icons.Default.Call to AppPalette.Emerald)
+            if (isEmpty()) add(Icons.Outlined.StarOutline to AppPalette.Amber)
+        }
+        NotificationKind.APPOINTMENT -> buildList {
+            add(Icons.Default.Event to AppPalette.Teal)
+            if (!summary.dialNumber.isNullOrBlank()) add(Icons.Default.Call to AppPalette.Emerald)
+            else add(Icons.Outlined.StarOutline to AppPalette.Amber)
+        }
         else -> listOf(Icons.Outlined.StarOutline to AppPalette.Amber)
     }
 
@@ -1122,7 +1137,9 @@ private fun SmartNotificationPreviewCard(
             "Due day" to AppPalette.Amber,
             "Delete" to AppPalette.Rose
         )
-        NotificationKind.TRAVEL -> listOf(
+        NotificationKind.TRAVEL,
+        NotificationKind.MOVIE,
+        NotificationKind.APPOINTMENT -> listOf(
             "Mark Read" to MaterialTheme.colorScheme.onSurface,
             "Remind 2h" to AppPalette.Sky,
             "Delete" to AppPalette.Rose

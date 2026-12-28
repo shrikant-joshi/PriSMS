@@ -517,8 +517,12 @@ fun InboxScreen(
                                             ThreadRow(
                                                 thread = thread,
                                                 isSelected = isSelected,
+                                                showCategoryTag = activeFilter == InboxFilter.ALL || activeFilter == InboxFilter.STARRED,
                                                 onClick = handleClick,
                                                 onLongClick = handleLongClick,
+                                                onChangeCategory = {
+                                                    if (selectionMode) handleClick() else categoryPickerThread = thread
+                                                },
                                                 onCopyOtp = { otp ->
                                                     copyToClipboard(context, "OTP", otp)
                                                     onCopyOtp(otp)
@@ -530,8 +534,12 @@ fun InboxScreen(
                                     ThreadRow(
                                         thread = thread,
                                         isSelected = isSelected,
+                                        showCategoryTag = activeFilter == InboxFilter.ALL || activeFilter == InboxFilter.STARRED,
                                         onClick = handleClick,
                                         onLongClick = handleLongClick,
+                                        onChangeCategory = {
+                                            if (selectionMode) handleClick() else categoryPickerThread = thread
+                                        },
                                         onCopyOtp = { otp ->
                                             copyToClipboard(context, "OTP", otp)
                                             onCopyOtp(otp)
@@ -800,8 +808,10 @@ private fun swipeVisuals(action: SwipeAction) = when (action) {
 private fun ThreadRow(
     thread: SmsThreadSummary,
     isSelected: Boolean,
+    showCategoryTag: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    onChangeCategory: () -> Unit,
     onCopyOtp: (String) -> Unit
 ) {
     val unread = thread.unreadCount > 0
@@ -867,16 +877,36 @@ private fun ThreadRow(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = thread.displayName,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = if (unread) FontWeight.ExtraBold else FontWeight.Normal,
-                        color = if (unread) MaterialTheme.colorScheme.onBackground
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = thread.displayName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = if (unread) FontWeight.ExtraBold else FontWeight.Normal,
+                            color = if (unread) MaterialTheme.colorScheme.onBackground
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (thread.reminderType != null) {
+                            Spacer(Modifier.width(6.dp))
+                            CompactTag(
+                                label = thread.reminderType.label,
+                                color = reminderColor(thread.reminderType),
+                                onClick = onChangeCategory
+                            )
+                        } else if (showCategoryTag) {
+                            Spacer(Modifier.width(6.dp))
+                            CompactTag(
+                                label = thread.category.label,
+                                color = categoryColor(thread.category),
+                                onClick = onChangeCategory
+                            )
+                        }
+                    }
                     Spacer(Modifier.width(6.dp))
                     if (thread.isStarred) {
                         Icon(
@@ -930,42 +960,33 @@ private fun ThreadRow(
                     }
                 }
 
-                val showTags = (thread.hasOtp && thread.lastOtp != null) || thread.reminderType != null
-                if (showTags) {
+                if (thread.hasOtp && thread.lastOtp != null) {
                     Spacer(Modifier.height(5.dp))
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (thread.reminderType != null) {
-                            CompactTag(
-                                label = thread.reminderType.label,
-                                color = reminderColor(thread.reminderType)
-                            )
-                        }
-                        if (thread.hasOtp && thread.lastOtp != null) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                modifier = Modifier.clickable { onCopyOtp(thread.lastOtp) }
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier.clickable { onCopyOtp(thread.lastOtp) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        Icons.Default.ContentCopy,
-                                        contentDescription = "Copy OTP",
-                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.size(11.dp)
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        text = "OTP ${thread.lastOtp}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
-                                }
+                                Icon(
+                                    Icons.Default.ContentCopy,
+                                    contentDescription = "Copy OTP",
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "OTP ${thread.lastOtp}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
                             }
                         }
                     }

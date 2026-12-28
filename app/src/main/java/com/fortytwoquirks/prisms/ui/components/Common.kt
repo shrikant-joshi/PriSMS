@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -131,11 +132,19 @@ fun SenderAvatar(
 @Composable
 fun CompactTag(
     label: String,
-    color: Color
+    color: Color,
+    onClick: (() -> Unit)? = null
 ) {
     Surface(
         shape = RoundedCornerShape(5.dp),
-        color = color.copy(alpha = 0.16f)
+        color = color.copy(alpha = 0.16f),
+        modifier = if (onClick != null) {
+            Modifier
+                .clip(RoundedCornerShape(5.dp))
+                .clickable(onClick = onClick)
+        } else {
+            Modifier
+        }
     ) {
         Text(
             text = label,
