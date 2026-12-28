@@ -1,0 +1,106 @@
+name: Build & Sign Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Test, Build & Sign APK/AAB
+    runs-on: ubuntu-latest
+
+    env:
+      PRISMS_KEYSTORE_PATH: ${{ runner.temp }}/upload-keystore.jks
+      PRISMS_KEYSTORE_PASSWORD: ${{ secrets.PRISMS_KEYSTORE_PASSWORD }}
+      PRISMS_KEY_ALIAS: ${{ secrets.PRISMS_KEY_ALIAS }}
+      PRISMS_KEY_PASSWORD: ${{ secrets.PRISMS_KEY_PASSWORD }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle 8.8
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.8"
+
+      - name: Validate signing secrets
+        env:
+          PRISMS_KEYSTORE_BASE64: ${{ secrets.PRISMS_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$PRISMS_KEYSTORE_BASE64" ] || [ -z "$PRISMS_KEYSTORE_PASSWORD" ] || [ -z "$PRISMS_KEY_ALIAS" ] || [ -z "$PRISMS_KEY_PASSWORD" ]; then
+            echo "::error::Missing one or more required signing secrets (PRISMS_KEYSTORE_BASE64, PRISMS_KEYSTORE_PASSWORD, PRISMS_KEY_ALIAS, PRISMS_KEY_PASSWORD)."
+            exit 1
+          fi
+
+      - name: Decode upload keystore
+        env:
+          PRISMS_KEYSTORE_BASE64: ${{ secrets.PRISMS_KEYSTORE_BASE64 }}
+        run: |
+          printf '%s' "$PRISMS_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$PRISMS_KEYSTORE_PATH"
+
+      - name: Run unit tests & build signed release APK/AAB
+        run: |
+          gradle testDebugUnitTest :app:bundleRelease :app:assembleRelease --no-daemon
+
+      - name: Prepare versioned release artifacts
+        id: artifacts
+        run: |
+          VERSION_NAME="$(grep -m1 'versionName = "' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')"
+          TAG_LABEL="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG_LABEL="v${VERSION_NAME}"
+          fi
+          mkdir -p release-out
+          APK_SRC="app/build/outputs/apk/release/app-release.apk"
+          AAB_SRC="app/build/outputs/bundle/release/app-release.aab"
+          if [ ! -f "$APK_SRC" ] || [ ! -f "$AAB_SRC" ]; then
+            echo "::error::Expected signed release artifacts were not produced."
+            exit 1
+          fi
+          cp "$APK_SRC" "release-out/PriSMS-${TAG_LABEL}.apk"
+          cp "$AAB_SRC" "release-out/PriSMS-${TAG_LABEL}.aab"
+          (cd release-out && sha256sum "PriSMS-${TAG_LABEL}.apk" "PriSMS-${TAG_LABEL}.aab" > "SHA256SUMS.txt")
+          echo "tag=${TAG_LABEL}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload signed APK & AAB as workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: PriSMS-${{ steps.artifacts.outputs.tag }}
+          path: |
+            release-out/PriSMS-${{ steps.artifacts.outputs.tag }}.apk
+            release-out/PriSMS-${{ steps.artifacts.outputs.tag }}.aab
+            release-out/SHA256SUMS.txt
+          retention-days: 30
+
+      - name: Upload R8 mapping file (for Play Console deobfuscation)
+        uses: actions/upload-artifact@v4
+        with:
+          name: PriSMS-${{ steps.artifacts.outputs.tag }}-mapping
+          path: app/build/outputs/mapping/release/mapping.txt
+          retention-days: 90
+
+      - name: Attach signed assets to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-out/PriSMS-${{ steps.artifacts.outputs.tag }}.apk
+            release-out/PriSMS-${{ steps.artifacts.outputs.tag }}.aab
+            release-out/SHA256SUMS.txt
+          generate_release_notes: true
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "$PRISMS_KEYSTORE_PATH"
