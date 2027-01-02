@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -30,8 +31,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -42,6 +46,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SelectAll
@@ -126,6 +131,7 @@ fun ThreadScreen(
     onDeleteMessage: (Long) -> Unit,
     onDeleteMessages: (Set<Long>) -> Unit,
     onDeleteThread: (Long) -> Unit,
+    onMarkUnread: (Long) -> Unit = {},
     onMoveCategory: (address: String, category: SmsCategory) -> Unit,
     onBlockSender: (String) -> Unit,
     onCreateReminder: (title: String, details: String, type: ReminderType, dueAtMillis: Long, sourceSmsId: Long?, sourceAddress: String?) -> Unit,
@@ -330,6 +336,16 @@ fun ThreadScreen(
                             expanded = menuExpanded,
                             onDismissRequest = { menuExpanded = false }
                         ) {
+                            if (messages.any { it.isIncoming }) {
+                                DropdownMenuItem(
+                                    text = { Text("Mark as unread") },
+                                    leadingIcon = { Icon(Icons.Default.MarkEmailUnread, contentDescription = null) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onMarkUnread(threadId)
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text("Block sender") },
                                 leadingIcon = { Icon(Icons.Default.Block, contentDescription = null) },
@@ -543,6 +559,35 @@ fun ThreadScreen(
             title = { Text("Message Actions") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Press & hold text below to select & copy part:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 200.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            SelectionContainer {
+                                Text(
+                                    text = msg.body,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
                     TextButton(
                         onClick = {
                             copyToClipboard(context, "SMS", msg.body)
@@ -553,7 +598,7 @@ fun ThreadScreen(
                     ) {
                         Icon(Icons.Default.ContentCopy, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text("Copy text", modifier = Modifier.weight(1f))
+                        Text("Copy full text", modifier = Modifier.weight(1f))
                     }
                     TextButton(
                         onClick = {

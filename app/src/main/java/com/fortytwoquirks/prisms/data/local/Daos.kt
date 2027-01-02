@@ -135,6 +135,19 @@ interface DemoMessageDao {
     @Query("UPDATE demo_messages SET isRead = 1 WHERE threadId = :threadId")
     suspend fun markThreadRead(threadId: Long)
 
+    @Query(
+        """
+        UPDATE demo_messages SET isRead = 0
+        WHERE id = (
+            SELECT id FROM demo_messages
+            WHERE threadId = :threadId AND isIncoming = 1
+            ORDER BY timestamp DESC
+            LIMIT 1
+        )
+        """
+    )
+    suspend fun markThreadUnread(threadId: Long): Int
+
     @Query("DELETE FROM demo_messages WHERE id = :id")
     suspend fun deleteById(id: Long)
 

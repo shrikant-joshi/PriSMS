@@ -12,9 +12,11 @@
 
     <color name="notif_rose_bg">#2EF43F5E</color>
     <color name="notif_rose_fg">#FDA4AF</color>
+    <color name="notif_debit_headline">#EF4444</color>
 
     <color name="notif_emerald_bg">#2E10B981</color>
     <color name="notif_emerald_fg">#6EE7B7</color>
+    <color name="notif_credit_headline">#22C55E</color>
 
     <color name="notif_teal_bg">#2E14B8A6</color>
     <color name="notif_teal_fg">#5EEAD4</color>

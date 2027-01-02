@@ -28,6 +28,8 @@ import com.fortytwoquirks.prisms.domain.SmsThreadSummary
 import com.fortytwoquirks.prisms.domain.SwipeAction
 import com.fortytwoquirks.prisms.domain.ThemeMode
 import com.fortytwoquirks.prisms.domain.TimeFormatOption
+import com.fortytwoquirks.prisms.notifications.NotificationHelper
+import com.fortytwoquirks.prisms.worker.UnreadNudgeWorker
 import com.fortytwoquirks.prisms.worker.AlarmScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -295,8 +297,14 @@ class MainViewModel(
         _highlightedSmsId.value = highlightSmsId
         _isComposing.value = false
         _openThreadId.value = threadId
+        NotificationHelper.cancelSmsNotificationsForThread(appContext, threadId)
         viewModelScope.launch {
             repository.markThreadRead(threadId)
+            UnreadNudgeWorker.syncActiveNotification(
+                context = appContext,
+                repo = repository,
+                excludingThreadIds = setOf(threadId)
+            )
         }
     }
 
@@ -446,17 +454,66 @@ class MainViewModel(
     }
 
     fun markThreadRead(threadId: Long) {
+        NotificationHelper.cancelSmsNotificationsForThread(appContext, threadId)
         viewModelScope.launch {
             repository.markThreadRead(threadId)
+            UnreadNudgeWorker.syncActiveNotification(appContext, repository, excludingThreadIds = setOf(threadId))
             emit("Marked as read")
         }
     }
 
     fun markThreadsRead(threadIds: Set<Long>) {
         if (threadIds.isEmpty()) return
+        NotificationHelper.cancelSmsNotificationsForThreads(appContext, threadIds)
         viewModelScope.launch {
             threadIds.forEach { repository.markThreadRead(it) }
+            UnreadNudgeWorker.syncActiveNotification(appContext, repository, excludingThreadIds = threadIds)
             emit("Marked ${threadIds.size} conversation(s) as read")
+        }
+    }
+
+    fun markThreadUnread(threadId: Long, closeIfOpen: Boolean = false) {
+        viewModelScope.launch {
+            val updated = repository.markThreadUnread(threadId)
+            if (updated) {
+                if (closeIfOpen && _openThreadId.value == threadId) {
+                    _openThreadId.value = null
+                    _highlightedSmsId.value = null
+                }
+                emitWithUndo("Marked as unread") {
+                    NotificationHelper.cancelSmsNotificationsForThread(appContext, threadId)
+                    viewModelScope.launch {
+                        repository.markThreadRead(threadId)
+                        UnreadNudgeWorker.syncActiveNotification(appContext, repository, excludingThreadIds = setOf(threadId))
+                        emit("Marked as read")
+                    }
+                }
+            } else {
+                emit("No received message in this conversation to mark unread")
+            }
+        }
+    }
+
+    fun markThreadsUnread(threadIds: Set<Long>) {
+        if (threadIds.isEmpty()) return
+        viewModelScope.launch {
+            val marked = mutableListOf<Long>()
+            threadIds.forEach { id ->
+                if (repository.markThreadUnread(id)) marked += id
+            }
+            if (marked.isEmpty()) {
+                emit("No received messages to mark unread")
+            } else {
+                emitWithUndo("Marked ${marked.size} conversation(s) as unread") {
+                    val markedSet = marked.toSet()
+                    NotificationHelper.cancelSmsNotificationsForThreads(appContext, markedSet)
+                    viewModelScope.launch {
+                        marked.forEach { repository.markThreadRead(it) }
+                        UnreadNudgeWorker.syncActiveNotification(appContext, repository, excludingThreadIds = markedSet)
+                        emit("Marked ${marked.size} conversation(s) as read")
+                    }
+                }
+            }
         }
     }
 
@@ -466,9 +523,73 @@ class MainViewModel(
             emit("All messages are already read")
             return
         }
+        NotificationHelper.cancelAllSmsNotifications(appContext)
+        NotificationHelper.cancelUnreadNudge(appContext)
         viewModelScope.launch {
             unreadIds.forEach { repository.markThreadRead(it) }
+            NotificationHelper.cancelUnreadNudge(appContext)
             emit("Marked ${unreadIds.size} conversation(s) as read")
+        }
+    }
+
+    fun openUnreadInbox() {
+        _openThreadId.value = null
+        _isComposing.value = false
+        _highlightedSmsId.value = null
+        _unreadOnly.value = true
+        _inboxFilter.value = InboxFilter.ALL
+        selectTab(AppTab.INBOX)
+    }
+
+    fun setUnreadNudgeIntervalHours(hours: Int) {
+        viewModelScope.launch {
+            repository.settingsStore.setUnreadNudgeIntervalHours(hours)
+            UnreadNudgeWorker.syncSchedule(appContext, hours)
+            emit(
+                when (hours) {
+                    0 -> "Unread nudges turned off"
+                    24 -> "Unread summary nudge set to daily"
+                    else -> "Unread summary nudge set to every ${hours}h"
+                }
+            )
+        }
+    }
+
+    fun setUnreadNudgeIncludePersonal(include: Boolean) {
+        viewModelScope.launch {
+            repository.settingsStore.setUnreadNudgeIncludePersonal(include)
+        }
+    }
+
+    fun sendTestUnreadNudge() {
+        viewModelScope.launch {
+            val prefs = repository.settingsStore.getSnapshot()
+            val matching = repository.filterUnreadNudgeThreads(
+                threads = threads.value,
+                markedUnreadIds = prefs.markedUnreadThreadIds,
+                archivedIds = prefs.archivedThreadIds,
+                includePersonal = prefs.unreadNudgeIncludePersonal
+            )
+            val posted = if (matching.isNotEmpty()) {
+                NotificationHelper.showUnreadNudgeNotification(
+                    context = appContext,
+                    senderNames = matching.map { it.displayName },
+                    totalCount = matching.size
+                )
+            } else {
+                NotificationHelper.showUnreadNudgeNotification(
+                    context = appContext,
+                    senderNames = listOf("Mom", "Vikram"),
+                    totalCount = 2
+                )
+            }
+            emit(
+                when {
+                    !posted -> "Grant notification permission to preview live nudges"
+                    matching.isNotEmpty() -> "Sent live nudge for ${matching.size} unread conversation(s)"
+                    else -> "No matching unread threads right now — sent sample nudge"
+                }
+            )
         }
     }
 

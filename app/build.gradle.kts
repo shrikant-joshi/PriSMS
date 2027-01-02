@@ -38,8 +38,8 @@ android {
         applicationId = "com.fortytwoquirks.prisms"
         minSdk = 26
         targetSdk = 36
-        versionCode = 20
-        versionName = "0.2.13"
+        versionCode = 24
+        versionName = "0.3.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

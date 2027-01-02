@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/notif_root"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical">
@@ -35,7 +36,7 @@
                     android:paddingBottom="1.5dp"
                     android:text="OTP"
                     android:textColor="@color/notif_sky_fg"
-                    android:textSize="10sp"
+                    android:textSize="10.5sp"
                     android:textStyle="bold"
                     android:letterSpacing="0.06"
                     android:maxLines="1"
@@ -49,7 +50,7 @@
                     android:layout_marginStart="7dp"
                     android:text="HDFCBK"
                     android:textColor="@color/notif_text_muted"
-                    android:textSize="12.5sp"
+                    android:textSize="13.5sp"
                     android:fontFamily="sans-serif-medium"
                     android:maxLines="1"
                     android:ellipsize="end"
@@ -69,9 +70,9 @@
                     android:id="@+id/notif_headline"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="₹2,450.00"
+                    android:text="-₹2,450.00"
                     android:textColor="@color/notif_text_primary"
-                    android:textSize="21sp"
+                    android:textSize="22sp"
                     android:fontFamily="sans-serif-medium"
                     android:textStyle="bold"
                     android:fontFeatureSettings="tnum"
@@ -86,7 +87,7 @@
                     android:visibility="gone"
                     android:text="482 913"
                     android:textColor="@color/notif_text_primary"
-                    android:textSize="23sp"
+                    android:textSize="24sp"
                     android:fontFamily="monospace"
                     android:textStyle="bold"
                     android:letterSpacing="0.08"
@@ -101,7 +102,7 @@
                     android:layout_marginStart="8dp"
                     android:text="Valid 10 min"
                     android:textColor="@color/notif_text_subtle"
-                    android:textSize="12sp"
+                    android:textSize="13sp"
                     android:fontFamily="sans-serif-medium"
                     android:maxLines="1"
                     android:ellipsize="end"
@@ -165,11 +166,11 @@
 
         <TextView
             android:id="@+id/notif_row_1_label"
-            android:layout_width="64dp"
+            android:layout_width="68dp"
             android:layout_height="wrap_content"
             android:text="For"
             android:textColor="@color/notif_text_subtle"
-            android:textSize="12sp"
+            android:textSize="13sp"
             android:maxLines="1" />
 
         <TextView
@@ -179,7 +180,7 @@
             android:layout_weight="1"
             android:text="HDFC Bank NetBanking login"
             android:textColor="@color/notif_text_primary"
-            android:textSize="12.5sp"
+            android:textSize="14sp"
             android:fontFamily="sans-serif-medium"
             android:maxLines="1"
             android:ellipsize="end" />
@@ -195,11 +196,11 @@
 
         <TextView
             android:id="@+id/notif_row_2_label"
-            android:layout_width="64dp"
+            android:layout_width="68dp"
             android:layout_height="wrap_content"
             android:text="Account"
             android:textColor="@color/notif_text_subtle"
-            android:textSize="12sp"
+            android:textSize="13sp"
             android:maxLines="1" />
 
         <TextView
@@ -209,7 +210,7 @@
             android:layout_weight="1"
             android:text="A/C ••9012 • UPI"
             android:textColor="@color/notif_text_primary"
-            android:textSize="12.5sp"
+            android:textSize="14sp"
             android:fontFamily="sans-serif-medium"
             android:maxLines="1"
             android:ellipsize="end" />
@@ -225,11 +226,11 @@
 
         <TextView
             android:id="@+id/notif_row_3_label"
-            android:layout_width="64dp"
+            android:layout_width="68dp"
             android:layout_height="wrap_content"
             android:text="Balance"
             android:textColor="@color/notif_text_subtle"
-            android:textSize="12sp"
+            android:textSize="13sp"
             android:maxLines="1" />
 
         <TextView
@@ -239,7 +240,7 @@
             android:layout_weight="1"
             android:text="₹48,120.50"
             android:textColor="@color/notif_text_primary"
-            android:textSize="12.5sp"
+            android:textSize="14sp"
             android:fontFamily="sans-serif-medium"
             android:fontFeatureSettings="tnum"
             android:maxLines="1"
@@ -257,11 +258,11 @@
 
         <TextView
             android:id="@+id/notif_row_4_label"
-            android:layout_width="64dp"
+            android:layout_width="68dp"
             android:layout_height="wrap_content"
             android:text="Ref"
             android:textColor="@color/notif_text_subtle"
-            android:textSize="12sp"
+            android:textSize="13sp"
             android:maxLines="1" />
 
         <TextView
@@ -271,20 +272,34 @@
             android:layout_weight="1"
             android:text=""
             android:textColor="@color/notif_text_primary"
-            android:textSize="12.5sp"
+            android:textSize="14sp"
             android:fontFamily="sans-serif-medium"
             android:maxLines="1"
             android:ellipsize="end" />
     </LinearLayout>
 
     <TextView
+        android:id="@+id/notif_full_body"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:visibility="gone"
+        android:paddingTop="3dp"
+        android:paddingBottom="2dp"
+        android:text=""
+        android:textColor="@color/notif_text_primary"
+        android:textSize="14.5sp"
+        android:lineSpacingMultiplier="1.15"
+        android:maxLines="7"
+        android:ellipsize="end" />
+
+    <TextView
         android:id="@+id/notif_hint"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
-        android:text="Tap to view full SMS"
+        android:text="Tap to show full message"
         android:textColor="@color/notif_text_subtle"
-        android:textSize="10.5sp"
+        android:textSize="11.5sp"
         android:includeFontPadding="false" />
 
     <!-- Uniform, justified 3-slot bottom pill bar (Slot 1: Mark Read, Slot 2: Contextual, Slot 3: Delete) -->

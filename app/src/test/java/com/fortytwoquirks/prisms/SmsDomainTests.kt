@@ -263,8 +263,8 @@ class SmsDomainTests {
         assertNotNull(debit)
         assertEquals(NotificationKind.DEBIT, debit!!.kind)
         assertEquals("DEBIT", debit.badgeLabel)
-        assertEquals("₹2,450.00", debit.headline)
-        assertEquals("debited", debit.headlineSuffix)
+        assertEquals("-₹2,450.00", debit.headline)
+        assertNull(debit.headlineSuffix)
         assertTrue(debit.subtitle.contains("Zomato"))
         assertTrue(debit.subtitle.contains("UPI"))
         assertTrue(debit.detailRows.any { it.first == "Balance" && it.second == "₹48,120.50" })
@@ -284,7 +284,8 @@ class SmsDomainTests {
         assertNotNull(creditCardSpent)
         assertEquals(NotificationKind.DEBIT, creditCardSpent!!.kind)
         assertEquals("DEBIT", creditCardSpent.badgeLabel)
-        assertEquals("₹1,299.00", creditCardSpent.headline)
+        assertEquals("-₹1,299.00", creditCardSpent.headline)
+        assertNull(creditCardSpent.headlineSuffix)
         assertTrue(creditCardSpent.detailRows.any { it.first == "Limit" && it.second == "₹1,42,000" })
 
         val credit = TransactionSummaryExtractor.extract(
@@ -299,7 +300,8 @@ class SmsDomainTests {
         assertNotNull(credit)
         assertEquals(NotificationKind.CREDIT, credit!!.kind)
         assertEquals("CREDIT", credit.badgeLabel)
-        assertEquals("₹85,000.00", credit.headline)
+        assertEquals("+₹85,000.00", credit.headline)
+        assertNull(credit.headlineSuffix)
         assertTrue(credit.detailRows.any { it.first == "From" && it.second.contains("ACME Corp") })
         assertTrue(credit.detailRows.any { it.first == "Balance" && it.second == "₹1,12,450.00" })
 
@@ -315,7 +317,8 @@ class SmsDomainTests {
         assertNotNull(refund)
         assertEquals(NotificationKind.CREDIT, refund!!.kind)
         assertEquals("REFUND", refund.badgeLabel)
-        assertEquals("₹549.00", refund.headline)
+        assertEquals("+₹549.00", refund.headline)
+        assertNull(refund.headlineSuffix)
 
         val billPaid = TransactionSummaryExtractor.extract(
             address = "AD-HDFCBK-T",
@@ -329,6 +332,50 @@ class SmsDomainTests {
         assertNotNull(billPaid)
         assertEquals("PAID", billPaid!!.badgeLabel)
         assertEquals("₹1,178", billPaid.headline)
+    }
+
+    @Test
+    fun classifier_requiresCurrencyAmountForCreditAndDebitKeywords() {
+        val casualCredit = SmsClassifier.classify(
+            address = "+91 98200 11223",
+            body = "Your photo has been credited to the event album."
+        )
+        assertEquals(SmsCategory.PERSONAL, casualCredit.category)
+
+        val casualDebit = SmsClassifier.classify(
+            address = "+91 98200 11223",
+            body = "Please confirm your debit preference before Friday."
+        )
+        assertEquals(SmsCategory.PERSONAL, casualDebit.category)
+
+        val realDebit = SmsClassifier.classify(
+            address = "+91 98200 11223",
+            body = "Rs. 500 debited for dinner split."
+        )
+        assertEquals(SmsCategory.PERSONAL, realDebit.category)
+
+        val bankDebitNoAmount = SmsClassifier.classify(
+            address = "9876543210",
+            body = "Bonus credit points added to your profile!"
+        )
+        assertEquals(SmsCategory.PERSONAL, bankDebitNoAmount.category)
+
+        val txnWithAmount = SmsClassifier.classify(
+            address = "VK-NEWAPP-S",
+            body = "Your wallet was credited with INR 250.00 today."
+        )
+        assertEquals(SmsCategory.TRANSACTIONS, txnWithAmount.category)
+
+        val summaryNoAmount = TransactionSummaryExtractor.extract(
+            address = "VK-NEWAPP-T",
+            displayName = "NEWAPP",
+            body = "Your credit preference has been updated successfully.",
+            category = SmsCategory.TRANSACTIONS,
+            otpCode = null,
+            referenceTimeMillis = refMillis,
+            zoneId = zone
+        )
+        assertTrue(summaryNoAmount == null || summaryNoAmount.kind == NotificationKind.TRANSACTION)
     }
 
     @Test
@@ -371,7 +418,7 @@ class SmsDomainTests {
             zoneId = zone
         )
         assertNotNull(usdDebit)
-        assertEquals("$49.99", usdDebit!!.headline)
+        assertEquals("-$49.99", usdDebit!!.headline)
     }
 
     @Test

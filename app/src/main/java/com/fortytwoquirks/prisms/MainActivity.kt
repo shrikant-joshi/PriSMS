@@ -397,6 +397,7 @@ class MainActivity : ComponentActivity() {
                                 onDeleteMessage = { viewModel.deleteSms(it) },
                                 onDeleteMessages = { viewModel.deleteMessages(it) },
                                 onDeleteThread = { viewModel.deleteThread(it) },
+                                onMarkUnread = { viewModel.markThreadUnread(it, closeIfOpen = true) },
                                 onMoveCategory = { addr, cat -> viewModel.moveSenderCategory(addr, cat) },
                                 onBlockSender = { viewModel.blockSender(it) },
                                 onCreateReminder = { title, details, type, dueAt, smsId, addr ->
@@ -588,11 +589,21 @@ class MainActivity : ComponentActivity() {
 
     private fun handleDeepLink(intent: Intent?) {
         if (intent == null) return
+        val notifId = intent.getIntExtra(NotificationHelper.EXTRA_NOTIFICATION_ID, -1)
+        if (notifId != -1) {
+            runCatching {
+                androidx.core.app.NotificationManagerCompat.from(this).cancel(notifId)
+            }
+        }
         val threadId = intent.getLongExtra(NotificationHelper.EXTRA_THREAD_ID, -1L)
         val smsId = intent.getLongExtra(NotificationHelper.EXTRA_SMS_ID, -1L)
         val address = intent.getStringExtra(NotificationHelper.EXTRA_ADDRESS).orEmpty()
         if (threadId > 0 || smsId > 0) {
             viewModel.openThreadFromNotification(threadId, smsId, address)
+            return
+        }
+        if (intent.getBooleanExtra(NotificationHelper.EXTRA_OPEN_UNREAD, false)) {
+            viewModel.openUnreadInbox()
             return
         }
         if (intent.getStringExtra(NotificationHelper.EXTRA_OPEN_TAB) == "REMINDERS") {

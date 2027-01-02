@@ -46,6 +46,9 @@ data class AppSettings(
     val edgeTabSwipeEnabled: Boolean = true,
     val edgeStripWidthDp: Int = 20,
     val archivedThreadIds: Set<Long> = emptySet(),
+    val markedUnreadThreadIds: Set<Long> = emptySet(),
+    val unreadNudgeIntervalHours: Int = 0,
+    val unreadNudgeIncludePersonal: Boolean = false,
     val lastCleanupMillis: Long = 0L,
     val lastBackupMillis: Long = 0L,
     val driveBackupEnabled: Boolean = false
@@ -76,6 +79,9 @@ class SettingsStore(private val context: Context) {
         val EDGE_TAB_SWIPE = booleanPreferencesKey("edge_tab_swipe_enabled")
         val EDGE_STRIP_DP = intPreferencesKey("edge_strip_width_dp")
         val ARCHIVED_THREADS = stringSetPreferencesKey("archived_thread_ids")
+        val MARKED_UNREAD_THREADS = stringSetPreferencesKey("marked_unread_thread_ids")
+        val UNREAD_NUDGE_INTERVAL_HOURS = intPreferencesKey("unread_nudge_interval_hours")
+        val UNREAD_NUDGE_INCLUDE_PERSONAL = booleanPreferencesKey("unread_nudge_include_personal")
         val LAST_CLEANUP_MS = longPreferencesKey("last_cleanup_ms")
         val LAST_BACKUP_MS = longPreferencesKey("last_backup_ms")
         val DRIVE_BACKUP_ENABLED = booleanPreferencesKey("drive_backup_enabled")
@@ -134,6 +140,12 @@ class SettingsStore(private val context: Context) {
                 ?.mapNotNull { it.toLongOrNull() }
                 ?.toSet()
                 ?: emptySet(),
+            markedUnreadThreadIds = prefs[Keys.MARKED_UNREAD_THREADS]
+                ?.mapNotNull { it.toLongOrNull() }
+                ?.toSet()
+                ?: emptySet(),
+            unreadNudgeIntervalHours = prefs[Keys.UNREAD_NUDGE_INTERVAL_HOURS] ?: 0,
+            unreadNudgeIncludePersonal = prefs[Keys.UNREAD_NUDGE_INCLUDE_PERSONAL] ?: false,
             lastCleanupMillis = prefs[Keys.LAST_CLEANUP_MS] ?: 0L,
             lastBackupMillis = prefs[Keys.LAST_BACKUP_MS] ?: 0L,
             driveBackupEnabled = prefs[Keys.DRIVE_BACKUP_ENABLED] ?: false
@@ -213,6 +225,33 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setArchivedThreadIds(ids: Set<Long>) {
         context.dataStore.edit { it[Keys.ARCHIVED_THREADS] = ids.map { id -> id.toString() }.toSet() }
+    }
+
+    suspend fun setThreadMarkedUnread(threadId: Long, markedUnread: Boolean) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.MARKED_UNREAD_THREADS]?.toMutableSet() ?: mutableSetOf()
+            if (markedUnread) current.add(threadId.toString()) else current.remove(threadId.toString())
+            prefs[Keys.MARKED_UNREAD_THREADS] = current
+        }
+    }
+
+    suspend fun clearMarkedUnreadThreads(threadIds: Set<Long>) {
+        if (threadIds.isEmpty()) return
+        val toRemove = threadIds.map { it.toString() }.toSet()
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.MARKED_UNREAD_THREADS]?.toMutableSet() ?: return@edit
+            if (current.removeAll(toRemove)) {
+                prefs[Keys.MARKED_UNREAD_THREADS] = current
+            }
+        }
+    }
+
+    suspend fun setUnreadNudgeIntervalHours(hours: Int) {
+        context.dataStore.edit { it[Keys.UNREAD_NUDGE_INTERVAL_HOURS] = hours.coerceAtLeast(0) }
+    }
+
+    suspend fun setUnreadNudgeIncludePersonal(include: Boolean) {
+        context.dataStore.edit { it[Keys.UNREAD_NUDGE_INCLUDE_PERSONAL] = include }
     }
 
     suspend fun setAutoCleanRules(rules: AutoCleanRules) {

@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://github.com/shrikant-joshi/PriSMS/releases/latest">
-    <img src="https://img.shields.io/badge/Download-v0.2.13%20APK-38BDF8?style=for-the-badge&logo=android&logoColor=white" alt="Download PriSMS v0.2.13 APK" />
+    <img src="https://img.shields.io/badge/Download-v0.3.3%20APK-38BDF8?style=for-the-badge&logo=android&logoColor=white" alt="Download PriSMS v0.3.3 APK" />
   </a>
   <a href="INSTALL.md">
     <img src="https://img.shields.io/badge/Guide-Install%20%26%20Setup-34D399?style=for-the-badge" alt="Install Guide" />
@@ -37,10 +37,10 @@ Instead of dumping walls of text into your notification shade, PriSMS pulls out 
 </p>
 
 - **OTP Alerts:** Grouped monospace code (`482 913`), validity window, and one-tap inline **Copy** (raw digits) and **Delete** buttons.
-- **Bank Debits, Credits & Balances:** Clear semantic badge (`DEBIT` / `CREDIT` / `REFUND` / `PAID` / `BALANCE`), tabular amounts, merchant/counterparty, rail (`UPI`, `NEFT`, `IMPS`, `ATM`), masked account/card, and remaining balance or credit limit — with inline **Copy** & **Star**.
+- **Bank Debits, Credits & Balances:** Clear semantic badge (`DEBIT` / `CREDIT` / `REFUND` / `PAID` / `BALANCE`), signed red/green tabular amounts (`-₹2,450.00` / `+₹85,000.00`), merchant/counterparty, rail (`UPI`, `NEFT`, `IMPS`, `ATM`), masked account/card, and remaining balance or credit limit — with inline **Copy** & **Share/Star**.
 - **Bills & Travel:** Highlighted bill amounts and due dates, train/flight routes (`MMCT → NDLS`), PNR, and coach/seat — with one-tap **Copy PNR** and **Add to Calendar** (zero extra permissions).
 - **Consistent Muscle Memory:** Every smart SMS notification puts **`Mark Read`** on the left, a contextual reminder pill in the middle, and **`Delete`** on the right — inside a uniform, equal-width 3-button bar.
-- **Tap to Jump Straight There:** Tapping any SMS or linked reminder notification opens the conversation scrolled straight to that exact message with a subtle highlight pulse.
+- **Two-Tap Expand & Exact Jump:** Tap a smart card once to expand the full SMS right inside the open notification drawer; tap again to jump straight to that exact message with a subtle highlight pulse (and clear that thread's SMS alerts automatically).
 
 ---
 
@@ -53,8 +53,8 @@ PriSMS separates real conversations from bank updates and marketing spam automat
 
 - **Instant Categories:** Horizontally scrollable pill tabs for **Personal**, **Transactions**, **Promotions**, **Starred**, and **All** — with support for Indian DLT headers (`-P`, `-S`, `-T`, `-G`), contact precedence, and one-tap manual overrides.
 - **Smart Inline Tags:** Spot `OTP`, `Bill`, `Travel`, `Movie`, `Appointment`, and `Delivery` messages without opening them.
-- **Read/Unread Clarity:** Crisp left accent bars, tinted unread rows, bold sender names, and unread count badges.
-- **Bulk Multi-Select & Safe Swipes:** Long-press conversations or messages for bulk actions. Row swipes are customizable (`Delete`, `Archive`, `Change Type`, `Star`, `Mark Read`, `Switch Tab`, or `Off`), with safe defaults and **confirmation dialogs + 6-second `UNDO`**.
+- **Read/Unread Clarity & Nudges:** Crisp left accent bars, tinted unread rows, bold sender names, **Mark as Unread** (from the thread menu or Inbox multi-select), and optional consolidated unread summary nudges (`Off` / `Every 2h` / `Every 6h` / `Daily`).
+- **Bulk Multi-Select, Partial Copy & Safe Swipes:** Long-press conversations or messages for bulk actions (including **Change type**), tap any bubble to select & copy part of the text, and customize row swipes (`Delete`, `Archive`, `Change Type`, `Star`, `Mark Read`, `Switch Tab`, or `Off`) with safe defaults and **confirmation dialogs + 6-second `UNDO`**.
 
 ---
 

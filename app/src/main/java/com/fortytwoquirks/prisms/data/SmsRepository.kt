@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
@@ -304,7 +305,48 @@ class SmsRepository(
         } else {
             db.demoMessageDao().markThreadRead(threadId)
         }
+        settingsStore.setThreadMarkedUnread(threadId, false)
         triggerRefresh()
+    }
+
+    suspend fun markThreadUnread(threadId: Long): Boolean = withContext(Dispatchers.IO) {
+        val updated = if (provider.hasReadSmsPermission()) {
+            provider.markThreadUnread(threadId)
+        } else {
+            db.demoMessageDao().markThreadUnread(threadId) > 0
+        }
+        if (updated) {
+            settingsStore.setThreadMarkedUnread(threadId, true)
+            triggerRefresh()
+        }
+        updated
+    }
+
+    suspend fun getUnreadNudgeThreads(excludingThreadIds: Set<Long> = emptySet()): List<SmsThreadSummary> = withContext(Dispatchers.IO) {
+        val prefs = settingsStore.getSnapshot()
+        if (prefs.unreadNudgeIntervalHours <= 0) return@withContext emptyList()
+        val allThreads = threadsFlow.first().filter { it.threadId !in excludingThreadIds }
+        filterUnreadNudgeThreads(
+            threads = allThreads,
+            markedUnreadIds = prefs.markedUnreadThreadIds - excludingThreadIds,
+            archivedIds = prefs.archivedThreadIds,
+            includePersonal = prefs.unreadNudgeIncludePersonal
+        )
+    }
+
+    fun filterUnreadNudgeThreads(
+        threads: List<SmsThreadSummary>,
+        markedUnreadIds: Set<Long>,
+        archivedIds: Set<Long>,
+        includePersonal: Boolean
+    ): List<SmsThreadSummary> = threads.filter { thread ->
+        thread.unreadCount > 0 &&
+            thread.category != SmsCategory.BLOCKED &&
+            thread.threadId !in archivedIds &&
+            (
+                thread.threadId in markedUnreadIds ||
+                    (includePersonal && thread.category == SmsCategory.PERSONAL && !thread.hasOtp)
+                )
     }
 
     suspend fun deleteSms(smsId: Long) = withContext(Dispatchers.IO) {

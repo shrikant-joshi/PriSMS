@@ -25,6 +25,84 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val notifMgr = NotificationManagerCompat.from(context)
 
         when (intent.action) {
+            NotificationHelper.ACTION_EXPAND_NOTIFICATION -> {
+                val targetId = notificationId.takeIf { it != -1 }
+                val samplePresetName = intent.getStringExtra(NotificationHelper.EXTRA_SAMPLE_PRESET)
+                val reminderId = intent.getLongExtra(NotificationHelper.EXTRA_REMINDER_ID, -1L)
+                val displayName = intent.getStringExtra(NotificationHelper.EXTRA_DISPLAY_NAME).orEmpty().ifBlank { address }
+                val body = intent.getStringExtra(NotificationHelper.EXTRA_BODY).orEmpty()
+                val categoryName = intent.getStringExtra(NotificationHelper.EXTRA_CATEGORY)
+                val otpCode = intent.getStringExtra(NotificationHelper.EXTRA_OTP_CODE)
+                val pending = goAsync()
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        val settings = repo.settingsStore.getSnapshot()
+                        val use24Hour = NotificationHelper.resolveUse24Hour(context, settings.timeFormat)
+                        when {
+                            !samplePresetName.isNullOrBlank() -> {
+                                val preset = runCatching {
+                                    NotificationHelper.SampleNotificationPreset.valueOf(samplePresetName)
+                                }.getOrNull()
+                                if (preset != null) {
+                                    NotificationHelper.showSampleSmartNotification(
+                                        context = context,
+                                        sample = preset,
+                                        use24Hour = use24Hour,
+                                        isExpandedStep = true,
+                                        overrideNotificationId = targetId
+                                    )
+                                }
+                            }
+                            reminderId > 0 -> {
+                                val reminder = repo.db.reminderDao().getById(reminderId)
+                                if (reminder != null && !reminder.isCompleted) {
+                                    NotificationHelper.showReminderNotification(
+                                        context = context,
+                                        reminder = reminder,
+                                        enabled = settings.notificationPrefs.notifyReminders,
+                                        smartNotifications = settings.notificationPrefs.smartNotifications,
+                                        use24Hour = use24Hour,
+                                        isExpandedStep = true,
+                                        overrideNotificationId = targetId
+                                    )
+                                }
+                            }
+                            body.isNotBlank() || address.isNotBlank() -> {
+                                val category = categoryName?.let {
+                                    runCatching { com.fortytwoquirks.prisms.domain.SmsCategory.valueOf(it) }.getOrNull()
+                                } ?: com.fortytwoquirks.prisms.domain.SmsCategory.PERSONAL
+                                val parsedReminder = com.fortytwoquirks.prisms.domain.SmsClassifier.classify(
+                                    address = address,
+                                    body = body,
+                                    timestampMillis = System.currentTimeMillis(),
+                                    isKnownContact = displayName != address,
+                                    isBlocked = false,
+                                    manualOverride = category
+                                ).parsedReminder
+                                NotificationHelper.showIncomingSmsNotification(
+                                    context = context,
+                                    smsId = smsId,
+                                    threadId = threadId,
+                                    address = address,
+                                    displayName = displayName,
+                                    body = body,
+                                    category = category,
+                                    otpCode = otpCode,
+                                    parsedReminder = parsedReminder,
+                                    prefs = settings.notificationPrefs,
+                                    quickReplyPills = settings.quickReplyPills,
+                                    use24Hour = use24Hour,
+                                    isExpandedStep = true,
+                                    overrideNotificationId = targetId
+                                )
+                            }
+                        }
+                    } finally {
+                        pending.finish()
+                    }
+                }
+            }
+
             NotificationHelper.ACTION_COPY_OTP -> {
                 val otp = intent.getStringExtra(NotificationHelper.EXTRA_OTP_CODE).orEmpty()
                 if (otp.isNotBlank()) {
@@ -63,11 +141,20 @@ class NotificationActionReceiver : BroadcastReceiver() {
 
             NotificationHelper.ACTION_MARK_READ -> {
                 if (notificationId != -1) notifMgr.cancel(notificationId)
+                if (threadId > 0) NotificationHelper.cancelSmsNotificationsForThread(context, threadId)
                 val pending = goAsync()
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
-                        if (threadId > 0) repo.markThreadRead(threadId)
-                        else if (smsId > 0) repo.provider.markSmsRead(smsId)
+                        if (threadId > 0) {
+                            repo.markThreadRead(threadId)
+                            com.fortytwoquirks.prisms.worker.UnreadNudgeWorker.syncActiveNotification(
+                                context = context,
+                                repo = repo,
+                                excludingThreadIds = setOf(threadId)
+                            )
+                        } else if (smsId > 0) {
+                            repo.provider.markSmsRead(smsId)
+                        }
                     } finally {
                         pending.finish()
                     }
@@ -96,12 +183,20 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     ?.trim()
                     .orEmpty()
                 if (notificationId != -1) notifMgr.cancel(notificationId)
+                if (threadId > 0) NotificationHelper.cancelSmsNotificationsForThread(context, threadId)
                 if (address.isNotBlank() && replyText.isNotBlank()) {
                     val pending = goAsync()
                     CoroutineScope(Dispatchers.IO).launch {
                         try {
                             repo.sendOrSimulateReply(threadId, address, replyText)
-                            if (threadId > 0) repo.markThreadRead(threadId)
+                            if (threadId > 0) {
+                                repo.markThreadRead(threadId)
+                                com.fortytwoquirks.prisms.worker.UnreadNudgeWorker.syncActiveNotification(
+                                    context = context,
+                                    repo = repo,
+                                    excludingThreadIds = setOf(threadId)
+                                )
+                            }
                         } finally {
                             pending.finish()
                         }

@@ -37,8 +37,22 @@ object SmsClassifier {
         "flat ", "upto ", "up to ", "save up to", "t&c apply", "t&c*"
     )
 
+    private val currencyAmountRegex = Regex(
+        pattern = "(₹|rs\\.?|inr|\\$|usd|€|eur|£|gbp)\\s*[0-9][0-9,]*(?:\\.[0-9]{1,2})?",
+        option = RegexOption.IGNORE_CASE
+    )
+
+    private val amountRequiredTxnKeywordRegexes = listOf(
+        "debited" to Regex("\\bdebited\\b", RegexOption.IGNORE_CASE),
+        "credited" to Regex("\\bcredited\\b", RegexOption.IGNORE_CASE),
+        "debit" to Regex("\\bdebit\\b", RegexOption.IGNORE_CASE),
+        "credit" to Regex("\\bcredit\\b", RegexOption.IGNORE_CASE),
+        "withdrawn" to Regex("\\bwithdrawn\\b", RegexOption.IGNORE_CASE),
+        "deposited" to Regex("\\bdeposited\\b", RegexOption.IGNORE_CASE)
+    )
+
     private val transactionalKeywords = listOf(
-        "debited", "credited", "withdrawn", "deposited", "transaction", "txn",
+        "transaction", "txn",
         "upi", "imps", "neft", "rtgs", "a/c", "acct", "account", "avl bal",
         "available balance", "current balance", "bill due", "due date", "bill of",
         "invoice", "payment received", "payment of", "paid", "recharge successful",
@@ -160,9 +174,15 @@ object SmsClassifier {
             reasons += "Known service/bank sender hint"
         }
 
-        // 3. Body keyword scoring
+        // 3. Body keyword scoring (credit/debit verbs only count when paired with a currency amount)
+        val hasCurrencyAmount = currencyAmountRegex.containsMatchIn(body)
         val matchedPromo = promotionalKeywords.filter { lowerBody.contains(it) }
-        val matchedTxn = transactionalKeywords.filter { lowerBody.contains(it) }
+        val matchedAmountTxn = if (hasCurrencyAmount) {
+            amountRequiredTxnKeywordRegexes.filter { it.second.containsMatchIn(body) }.map { it.first }
+        } else {
+            emptyList()
+        }
+        val matchedTxn = transactionalKeywords.filter { lowerBody.contains(it) } + matchedAmountTxn
 
         promoScore += matchedPromo.size * 2
         txnScore += matchedTxn.size * 2

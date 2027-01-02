@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.CalendarContract
 import android.text.format.DateFormat
 import android.view.View
@@ -43,7 +44,12 @@ object NotificationHelper {
     const val CHANNEL_PROMOTIONS = "promotional_messages"
     const val CHANNEL_REMINDERS = "reminders_channel"
     const val CHANNEL_SCHEDULED = "scheduled_status_channel"
+    const val CHANNEL_UNREAD_NUDGE = "unread_nudge_channel"
 
+    private const val NOTIF_ID_UNREAD_NUDGE = 910_001
+    private const val NOTIF_KIND_SMS = "sms"
+
+    const val ACTION_EXPAND_NOTIFICATION = "com.fortytwoquirks.prisms.ACTION_EXPAND_NOTIFICATION"
     const val ACTION_COPY_OTP = "com.fortytwoquirks.prisms.ACTION_COPY_OTP"
     const val ACTION_COPY_VALUE = "com.fortytwoquirks.prisms.ACTION_COPY_VALUE"
     const val ACTION_DELETE_SMS = "com.fortytwoquirks.prisms.ACTION_DELETE_SMS"
@@ -55,19 +61,23 @@ object NotificationHelper {
     const val ACTION_SNOOZE_REMINDER = "com.fortytwoquirks.prisms.ACTION_SNOOZE_REMINDER"
     const val ACTION_COMPLETE_REMINDER = "com.fortytwoquirks.prisms.ACTION_COMPLETE_REMINDER"
 
+    const val EXTRA_NOTIF_KIND = "extra_notif_kind"
     const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
     const val EXTRA_SMS_ID = "extra_sms_id"
     const val EXTRA_THREAD_ID = "extra_thread_id"
     const val EXTRA_ADDRESS = "extra_address"
     const val EXTRA_DISPLAY_NAME = "extra_display_name"
     const val EXTRA_BODY = "extra_body"
+    const val EXTRA_CATEGORY = "extra_category"
     const val EXTRA_OTP_CODE = "extra_otp_code"
     const val EXTRA_COPY_VALUE = "extra_copy_value"
     const val EXTRA_COPY_LABEL = "extra_copy_label"
     const val EXTRA_REMINDER_ID = "extra_reminder_id"
     const val EXTRA_REMIND_AT_MILLIS = "extra_remind_at_millis"
     const val EXTRA_REMIND_LABEL = "extra_remind_label"
+    const val EXTRA_SAMPLE_PRESET = "extra_sample_preset"
     const val EXTRA_OPEN_TAB = "extra_open_tab"
+    const val EXTRA_OPEN_UNREAD = "extra_open_unread"
     const val KEY_QUICK_REPLY = "key_quick_reply"
 
     private data class InlineAction(
@@ -141,9 +151,115 @@ object NotificationHelper {
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
                 description = "Delivery status for scheduled SMS"
+            },
+            NotificationChannel(
+                CHANNEL_UNREAD_NUDGE,
+                context.getString(R.string.channel_unread_nudge),
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Periodic summary nudges for unread conversations"
             }
         )
         mgr.createNotificationChannels(channels)
+    }
+
+    fun isUnreadNudgeActive(context: Context): Boolean {
+        val mgr = context.getSystemService(NotificationManager::class.java) ?: return false
+        return runCatching {
+            mgr.activeNotifications.any { it.id == NOTIF_ID_UNREAD_NUDGE }
+        }.getOrDefault(false)
+    }
+
+    fun cancelSmsNotificationsForThread(context: Context, threadId: Long) {
+        if (threadId <= 0L) return
+        cancelSmsNotificationsForThreads(context, setOf(threadId))
+    }
+
+    fun cancelSmsNotificationsForThreads(context: Context, threadIds: Collection<Long>) {
+        val targetIds = threadIds.filter { it > 0L }.toSet()
+        if (targetIds.isEmpty()) return
+        val mgr = context.getSystemService(NotificationManager::class.java) ?: return
+        runCatching {
+            mgr.activeNotifications
+                .filter { sbn ->
+                    val extras = sbn.notification?.extras ?: return@filter false
+                    extras.getString(EXTRA_NOTIF_KIND) == NOTIF_KIND_SMS &&
+                        extras.getLong(EXTRA_THREAD_ID, -1L) in targetIds
+                }
+                .forEach { sbn -> mgr.cancel(sbn.tag, sbn.id) }
+        }
+    }
+
+    fun cancelAllSmsNotifications(context: Context) {
+        val mgr = context.getSystemService(NotificationManager::class.java) ?: return
+        runCatching {
+            mgr.activeNotifications
+                .filter { sbn ->
+                    sbn.notification?.extras?.getString(EXTRA_NOTIF_KIND) == NOTIF_KIND_SMS
+                }
+                .forEach { sbn -> mgr.cancel(sbn.tag, sbn.id) }
+        }
+    }
+
+    fun cancelUnreadNudge(context: Context) {
+        runCatching {
+            NotificationManagerCompat.from(context).cancel(NOTIF_ID_UNREAD_NUDGE)
+        }
+    }
+
+    fun showUnreadNudgeNotification(
+        context: Context,
+        senderNames: List<String>,
+        totalCount: Int,
+        silent: Boolean = false
+    ): Boolean {
+        if (totalCount <= 0 || !canPostNotifications(context)) {
+            if (totalCount <= 0) cancelUnreadNudge(context)
+            return false
+        }
+        createChannels(context)
+
+        val title = if (totalCount == 1) {
+            "1 unread message waiting"
+        } else {
+            "$totalCount unread messages waiting"
+        }
+        val cleanNames = senderNames.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val body = when {
+            cleanNames.isEmpty() -> "Tap to view your unread conversations."
+            cleanNames.size <= 3 -> cleanNames.joinToString(", ")
+            else -> "${cleanNames.take(2).joinToString(", ")}, +${cleanNames.size - 2} more"
+        }
+
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_OPEN_UNREAD, true)
+        }
+        val pendingOpen = PendingIntent.getActivity(
+            context,
+            NOTIF_ID_UNREAD_NUDGE,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notif = NotificationCompat.Builder(context, CHANNEL_UNREAD_NUDGE)
+            .setSmallIcon(R.drawable.ic_stat_sms)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentIntent(pendingOpen)
+            .setAutoCancel(true)
+            .setSilent(silent)
+            .setOnlyAlertOnce(silent)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setNumber(totalCount)
+            .build()
+
+        return runCatching {
+            NotificationManagerCompat.from(context).notify(NOTIF_ID_UNREAD_NUDGE, notif)
+            true
+        }.getOrDefault(false)
     }
 
     fun canPostNotifications(context: Context): Boolean {
@@ -243,7 +359,9 @@ object NotificationHelper {
         parsedReminder: ParsedReminder? = null,
         prefs: NotificationPreferences = NotificationPreferences(),
         quickReplyPills: List<String> = DEFAULT_QUICK_REPLY_PILLS,
-        use24Hour: Boolean = false
+        use24Hour: Boolean = false,
+        isExpandedStep: Boolean = false,
+        overrideNotificationId: Int? = null
     ) {
         if (!canPostNotifications(context)) return
         if (category == SmsCategory.BLOCKED) return
@@ -260,10 +378,13 @@ object NotificationHelper {
         }
 
         createChannels(context)
-        val notificationId = ((smsId xor (threadId shl 8)).toInt() and 0x7FFFFFFF).coerceAtLeast(100)
+        val notificationId = overrideNotificationId
+            ?: ((smsId xor (threadId shl 8)).toInt() and 0x0FFFFFFF).coerceAtLeast(100)
+        val appName = context.getString(R.string.app_name)
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_NOTIFICATION_ID, notificationId)
             putExtra(EXTRA_THREAD_ID, threadId)
             putExtra(EXTRA_SMS_ID, smsId)
             putExtra(EXTRA_ADDRESS, address)
@@ -273,6 +394,22 @@ object NotificationHelper {
             notificationId,
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val expandPending = broadcastPending(
+            context,
+            notificationId + 20,
+            Intent(context, com.fortytwoquirks.prisms.receiver.NotificationActionReceiver::class.java).apply {
+                action = ACTION_EXPAND_NOTIFICATION
+                putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+                putExtra(EXTRA_SMS_ID, smsId)
+                putExtra(EXTRA_THREAD_ID, threadId)
+                putExtra(EXTRA_ADDRESS, address)
+                putExtra(EXTRA_DISPLAY_NAME, displayName)
+                putExtra(EXTRA_BODY, body)
+                putExtra(EXTRA_CATEGORY, category.name)
+                if (!otpCode.isNullOrBlank()) putExtra(EXTRA_OTP_CODE, otpCode)
+            }
         )
 
         val channelId = when {
@@ -299,8 +436,18 @@ object NotificationHelper {
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_stat_sms)
             .setAutoCancel(true)
+            .setSilent(isExpandedStep)
+            .setOnlyAlertOnce(isExpandedStep)
+            .setWhen(System.currentTimeMillis())
             .setContentIntent(openPending)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .addExtras(
+                Bundle().apply {
+                    putString(EXTRA_NOTIF_KIND, NOTIF_KIND_SMS)
+                    putLong(EXTRA_THREAD_ID, threadId)
+                    putLong(EXTRA_SMS_ID, smsId)
+                }
+            )
             .setPriority(
                 if (isOtp || category == SmsCategory.PERSONAL) NotificationCompat.PRIORITY_HIGH
                 else NotificationCompat.PRIORITY_DEFAULT
@@ -680,10 +827,13 @@ object NotificationHelper {
                 context = context,
                 builder = builder,
                 summary = smartSummary,
-                hintText = "Tap to view full SMS",
+                hintText = if (isExpandedStep) "Tap again to open in $appName" else "Tap to show full message",
                 collapsedInlineActions = collapsedInline,
                 expandedInlineActions = expandedInline,
-                bottomPills = listOf(slot1Pill, slot2Pill, slot3Pill)
+                bottomPills = listOf(slot1Pill, slot2Pill, slot3Pill),
+                fullBodyText = body,
+                showFullBody = isExpandedStep,
+                rootClickPending = if (isExpandedStep) openPending else expandPending
             )
         } else {
             // Standard Android notification style (Personal chats with RemoteInput, Promotions, or Smart Cards off)
@@ -763,15 +913,20 @@ object NotificationHelper {
         reminder: ReminderEntity,
         enabled: Boolean = true,
         smartNotifications: Boolean = true,
-        use24Hour: Boolean = false
+        use24Hour: Boolean = false,
+        isExpandedStep: Boolean = false,
+        overrideNotificationId: Int? = null
     ) {
         if (!enabled || !canPostNotifications(context)) return
         createChannels(context)
-        val notificationId = (50000 + reminder.id).toInt()
+        val notificationId = overrideNotificationId ?: (50000 + reminder.id).toInt()
+        val appName = context.getString(R.string.app_name)
         val hasSourceSms = reminder.sourceSmsId != null || !reminder.sourceAddress.isNullOrBlank()
+        val fullDetails = reminder.details.ifBlank { reminder.title }
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_NOTIFICATION_ID, notificationId)
             if (hasSourceSms) {
                 reminder.sourceSmsId?.let { putExtra(EXTRA_SMS_ID, it) }
                 reminder.sourceAddress?.let { putExtra(EXTRA_ADDRESS, it) }
@@ -784,6 +939,16 @@ object NotificationHelper {
             notificationId,
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val expandPending = broadcastPending(
+            context,
+            notificationId + 20,
+            Intent(context, com.fortytwoquirks.prisms.receiver.NotificationActionReceiver::class.java).apply {
+                action = ACTION_EXPAND_NOTIFICATION
+                putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+                putExtra(EXTRA_REMINDER_ID, reminder.id)
+            }
         )
 
         val completePending = broadcastPending(
@@ -812,6 +977,9 @@ object NotificationHelper {
         val builder = NotificationCompat.Builder(context, CHANNEL_REMINDERS)
             .setSmallIcon(R.drawable.ic_stat_sms)
             .setAutoCancel(true)
+            .setSilent(isExpandedStep)
+            .setOnlyAlertOnce(isExpandedStep)
+            .setWhen(now)
             .setContentIntent(openPending)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
@@ -842,16 +1010,23 @@ object NotificationHelper {
                 context = context,
                 builder = builder,
                 summary = summary,
-                hintText = if (hasSourceSms) "Tap to view SMS in inbox" else "Tap to open Reminders",
+                hintText = when {
+                    isExpandedStep && hasSourceSms -> "Tap again to open SMS in $appName"
+                    isExpandedStep -> "Tap again to open Reminders"
+                    else -> "Tap to show full details"
+                },
                 collapsedInlineActions = inlineActions,
                 expandedInlineActions = inlineActions,
-                bottomPills = pills
+                bottomPills = pills,
+                fullBodyText = fullDetails,
+                showFullBody = isExpandedStep,
+                rootClickPending = if (isExpandedStep) openPending else expandPending
             )
         } else {
             builder
                 .setContentTitle("${reminder.type.label}: ${reminder.title}")
                 .setContentText(reminder.details)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(reminder.details))
+                .setStyle(NotificationCompat.BigTextStyle().bigText(fullDetails))
                 .addAction(0, "Mark Done", completePending)
                 .addAction(0, "Snooze 1h", snoozePending(3, now + TimeUnit.HOURS.toMillis(1), "1 hour"))
                 .addAction(0, "Tomorrow", snoozePending(4, nextMorning9amMillis(), "Tomorrow 9 AM"))
@@ -891,15 +1066,19 @@ object NotificationHelper {
     fun showSampleSmartNotification(
         context: Context,
         sample: SampleNotificationPreset,
-        use24Hour: Boolean
+        use24Hour: Boolean,
+        isExpandedStep: Boolean = false,
+        overrideNotificationId: Int? = null
     ): Boolean {
         if (!canPostNotifications(context)) return false
         createChannels(context)
-        val notificationId = 70000 + sample.ordinal
+        val notificationId = overrideNotificationId ?: (70000 + sample.ordinal)
+        val appName = context.getString(R.string.app_name)
         val summary = buildSampleSummary(sample, use24Hour) ?: return false
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_NOTIFICATION_ID, notificationId)
         }
         val openPending = PendingIntent.getActivity(
             context,
@@ -908,10 +1087,23 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val expandPending = broadcastPending(
+            context,
+            notificationId + 20,
+            Intent(context, com.fortytwoquirks.prisms.receiver.NotificationActionReceiver::class.java).apply {
+                action = ACTION_EXPAND_NOTIFICATION
+                putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+                putExtra(EXTRA_SAMPLE_PRESET, sample.name)
+            }
+        )
+
         val channelId = if (sample == SampleNotificationPreset.OTP) CHANNEL_OTP else CHANNEL_TRANSACTIONS
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_stat_sms)
             .setAutoCancel(true)
+            .setSilent(isExpandedStep)
+            .setOnlyAlertOnce(isExpandedStep)
+            .setWhen(System.currentTimeMillis())
             .setContentIntent(openPending)
             .setPriority(if (sample == SampleNotificationPreset.OTP) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
@@ -1082,10 +1274,17 @@ object NotificationHelper {
             context = context,
             builder = builder,
             summary = summary,
-            hintText = "Sample preview • Tap to open PriSMS",
+            hintText = if (isExpandedStep) {
+                "Sample preview • Tap again to open $appName"
+            } else {
+                "Sample preview • Tap to show full message"
+            },
             collapsedInlineActions = collapsedInline,
             expandedInlineActions = expandedInline,
-            bottomPills = bottomPills
+            bottomPills = bottomPills,
+            fullBodyText = sampleBody(sample),
+            showFullBody = isExpandedStep,
+            rootClickPending = if (isExpandedStep) openPending else expandPending
         )
 
         return runCatching {
@@ -1106,17 +1305,30 @@ object NotificationHelper {
         APPOINTMENT("Appt")
     }
 
+    fun sampleBody(preset: SampleNotificationPreset): String = when (preset) {
+        SampleNotificationPreset.OTP -> "Your OTP for HDFC Bank NetBanking login is 482913. Do not share this OTP with anyone. Valid for 10 mins."
+        SampleNotificationPreset.DEBIT -> "INR 2,450.00 debited from A/C XX9012 via UPI to Zomato on 25-12-26. UPI Ref 436190823412. Avl Bal: INR 48,120.50."
+        SampleNotificationPreset.CREDIT -> "Your A/c XX1234 is credited with INR 85,000.00 on 25-Dec-26 by NEFT from ACME Corp. UTR HDFCN26123456. Avl Bal: INR 1,12,450.00."
+        SampleNotificationPreset.BALANCE -> "Available balance in your HDFC Bank A/c XX1234 as on 25 Dec is INR 1,24,500.00. Download app to view statement."
+        SampleNotificationPreset.BILL -> "Your Airtel broadband bill of Rs. 1,178 is due on 05 Jan 2027."
+        SampleNotificationPreset.TRAVEL -> "PNR 4521897634 Train No 12952 confirmed for 29 Dec 2026 at 16:55 from MMCT to NDLS. Coach B4 Seat 22."
+        SampleNotificationPreset.MOVIE -> "Movie ticket confirmed! BookMyShow showtime on 30 Dec at 07:30 PM, PVR Orion Mall, Seat F12."
+        SampleNotificationPreset.DELIVERY -> "Your Amazon package is out for delivery today by 6 PM. Share OTP 4821 with agent at 9820011223."
+        SampleNotificationPreset.APPOINTMENT -> "Reminder: Appointment with Dr. Nair confirmed for 30 Dec at 11:00 AM. Call 080-45678901 to reschedule."
+    }
+
     fun buildSampleSummary(
         preset: SampleNotificationPreset,
         use24Hour: Boolean = false
     ): SmartNotificationSummary? {
         val now = System.currentTimeMillis()
         val zone = ZoneId.systemDefault()
+        val body = sampleBody(preset)
         return when (preset) {
             SampleNotificationPreset.OTP -> TransactionSummaryExtractor.extract(
                 address = "VK-HDFCBK-S",
                 displayName = "VK-HDFCBK-S",
-                body = "Your OTP for HDFC Bank NetBanking login is 482913. Do not share this OTP with anyone. Valid for 10 mins.",
+                body = body,
                 category = SmsCategory.TRANSACTIONS,
                 otpCode = "482913",
                 referenceTimeMillis = now,
@@ -1126,7 +1338,7 @@ object NotificationHelper {
             SampleNotificationPreset.DEBIT -> TransactionSummaryExtractor.extract(
                 address = "AD-ICICIB-T",
                 displayName = "AD-ICICIB-T",
-                body = "INR 2,450.00 debited from A/C XX9012 via UPI to Zomato on 25-12-26. UPI Ref 436190823412. Avl Bal: INR 48,120.50.",
+                body = body,
                 category = SmsCategory.TRANSACTIONS,
                 otpCode = null,
                 referenceTimeMillis = now,
@@ -1136,7 +1348,7 @@ object NotificationHelper {
             SampleNotificationPreset.CREDIT -> TransactionSummaryExtractor.extract(
                 address = "VK-HDFCBK-T",
                 displayName = "VK-HDFCBK-T",
-                body = "Your A/c XX1234 is credited with INR 85,000.00 on 25-Dec-26 by NEFT from ACME Corp. UTR HDFCN26123456. Avl Bal: INR 1,12,450.00.",
+                body = body,
                 category = SmsCategory.TRANSACTIONS,
                 otpCode = null,
                 referenceTimeMillis = now,
@@ -1146,7 +1358,7 @@ object NotificationHelper {
             SampleNotificationPreset.BALANCE -> TransactionSummaryExtractor.extract(
                 address = "AD-HDFCBK-S",
                 displayName = "AD-HDFCBK-S",
-                body = "Available balance in your HDFC Bank A/c XX1234 as on 25 Dec is INR 1,24,500.00. Download app to view statement.",
+                body = body,
                 category = SmsCategory.TRANSACTIONS,
                 otpCode = null,
                 referenceTimeMillis = now,
@@ -1155,7 +1367,7 @@ object NotificationHelper {
             )
             SampleNotificationPreset.BILL -> TransactionSummaryExtractor.fromReminder(
                 title = "AIRTEL bill due (₹1,178)",
-                details = "Your Airtel broadband bill of Rs. 1,178 is due on 05 Jan 2027.",
+                details = body,
                 type = ReminderType.BILL,
                 dueAtMillis = now + TimeUnit.DAYS.toMillis(3),
                 amountText = "₹1,178",
@@ -1167,7 +1379,7 @@ object NotificationHelper {
             SampleNotificationPreset.TRAVEL -> TransactionSummaryExtractor.extract(
                 address = "AX-IRCTCI-T",
                 displayName = "AX-IRCTCI-T",
-                body = "PNR 4521897634 Train No 12952 confirmed for 29 Dec 2026 at 16:55 from MMCT to NDLS. Coach B4 Seat 22.",
+                body = body,
                 category = SmsCategory.TRANSACTIONS,
                 otpCode = null,
                 referenceTimeMillis = now,
@@ -1177,7 +1389,7 @@ object NotificationHelper {
             SampleNotificationPreset.MOVIE -> TransactionSummaryExtractor.extract(
                 address = "BG-BMSHOW-S",
                 displayName = "BG-BMSHOW-S",
-                body = "Movie ticket confirmed! BookMyShow showtime on 30 Dec at 07:30 PM, PVR Orion Mall, Seat F12.",
+                body = body,
                 category = SmsCategory.TRANSACTIONS,
                 otpCode = null,
                 referenceTimeMillis = now,
@@ -1187,7 +1399,7 @@ object NotificationHelper {
             SampleNotificationPreset.DELIVERY -> TransactionSummaryExtractor.extract(
                 address = "VM-AMAZON-S",
                 displayName = "VM-AMAZON-S",
-                body = "Your Amazon package is out for delivery today by 6 PM. Share OTP 4821 with agent at 9820011223.",
+                body = body,
                 category = SmsCategory.TRANSACTIONS,
                 otpCode = "4821",
                 referenceTimeMillis = now,
@@ -1197,7 +1409,7 @@ object NotificationHelper {
             SampleNotificationPreset.APPOINTMENT -> TransactionSummaryExtractor.extract(
                 address = "VK-APOLLO-S",
                 displayName = "VK-APOLLO-S",
-                body = "Reminder: Appointment with Dr. Nair confirmed for 30 Dec at 11:00 AM. Call 080-45678901 to reschedule.",
+                body = body,
                 category = SmsCategory.TRANSACTIONS,
                 otpCode = null,
                 referenceTimeMillis = now,
@@ -1267,39 +1479,65 @@ object NotificationHelper {
         hintText: String,
         collapsedInlineActions: List<InlineAction> = emptyList(),
         expandedInlineActions: List<InlineAction> = collapsedInlineActions,
-        bottomPills: List<BottomPill?> = emptyList()
+        bottomPills: List<BottomPill?> = emptyList(),
+        fullBodyText: String = summary.fallbackText,
+        showFullBody: Boolean = false,
+        rootClickPending: PendingIntent? = null
     ) {
         val (badgeBgRes, badgeFgRes) = badgeStyleFor(summary)
         val badgeFgColor = ContextCompat.getColor(context, badgeFgRes)
+        val headlineColor = when (summary.kind) {
+            NotificationKind.DEBIT -> ContextCompat.getColor(context, R.color.notif_debit_headline)
+            NotificationKind.CREDIT -> ContextCompat.getColor(context, R.color.notif_credit_headline)
+            else -> ContextCompat.getColor(context, R.color.notif_text_primary)
+        }
+        val subtleColor = ContextCompat.getColor(context, R.color.notif_text_subtle)
 
         val collapsed = RemoteViews(context.packageName, R.layout.notif_transaction_collapsed).apply {
+            if (rootClickPending != null) {
+                setOnClickPendingIntent(R.id.notif_root, rootClickPending)
+            }
             setTextViewText(R.id.notif_badge, summary.badgeLabel)
             setInt(R.id.notif_badge, "setBackgroundResource", badgeBgRes)
             setTextColor(R.id.notif_badge, badgeFgColor)
             setTextViewText(R.id.notif_sender, summary.senderLabel)
 
-            if (!summary.headlineSuffix.isNullOrBlank()) {
-                setTextViewText(R.id.notif_suffix, summary.headlineSuffix)
-                setViewVisibility(R.id.notif_suffix, View.VISIBLE)
-            } else {
+            if (showFullBody && fullBodyText.isNotBlank()) {
                 setViewVisibility(R.id.notif_suffix, View.GONE)
-            }
-
-            if (summary.isMonospaceHeadline) {
-                setViewVisibility(R.id.notif_headline, View.GONE)
-                setViewVisibility(R.id.notif_headline_otp, View.VISIBLE)
-                setTextViewText(R.id.notif_headline_otp, summary.headline)
+                setViewVisibility(R.id.notif_collapsed_metrics, View.GONE)
+                setViewVisibility(R.id.notif_collapsed_full_body, View.VISIBLE)
+                setTextViewText(R.id.notif_collapsed_full_body, fullBodyText)
             } else {
-                setViewVisibility(R.id.notif_headline_otp, View.GONE)
-                setViewVisibility(R.id.notif_headline, View.VISIBLE)
-                setTextViewText(R.id.notif_headline, summary.headline)
-            }
+                setViewVisibility(R.id.notif_collapsed_full_body, View.GONE)
+                setViewVisibility(R.id.notif_collapsed_metrics, View.VISIBLE)
 
-            setTextViewText(R.id.notif_subtitle, summary.subtitle)
+                if (!summary.headlineSuffix.isNullOrBlank()) {
+                    setTextViewText(R.id.notif_suffix, summary.headlineSuffix)
+                    setViewVisibility(R.id.notif_suffix, View.VISIBLE)
+                } else {
+                    setViewVisibility(R.id.notif_suffix, View.GONE)
+                }
+
+                if (summary.isMonospaceHeadline) {
+                    setViewVisibility(R.id.notif_headline, View.GONE)
+                    setViewVisibility(R.id.notif_headline_otp, View.VISIBLE)
+                    setTextViewText(R.id.notif_headline_otp, summary.headline)
+                } else {
+                    setViewVisibility(R.id.notif_headline_otp, View.GONE)
+                    setViewVisibility(R.id.notif_headline, View.VISIBLE)
+                    setTextViewText(R.id.notif_headline, summary.headline)
+                    setTextColor(R.id.notif_headline, headlineColor)
+                }
+
+                setTextViewText(R.id.notif_subtitle, summary.subtitle)
+            }
             applyInlineActions(context, this, collapsedInlineActions)
         }
 
         val expanded = RemoteViews(context.packageName, R.layout.notif_transaction_expanded).apply {
+            if (rootClickPending != null) {
+                setOnClickPendingIntent(R.id.notif_root, rootClickPending)
+            }
             setTextViewText(R.id.notif_badge, summary.badgeLabel)
             setInt(R.id.notif_badge, "setBackgroundResource", badgeBgRes)
             setTextColor(R.id.notif_badge, badgeFgColor)
@@ -1313,14 +1551,16 @@ object NotificationHelper {
                 setViewVisibility(R.id.notif_headline_otp, View.GONE)
                 setViewVisibility(R.id.notif_headline, View.VISIBLE)
                 setTextViewText(R.id.notif_headline, summary.headline)
+                setTextColor(R.id.notif_headline, headlineColor)
             }
 
             if (!summary.headlineSuffix.isNullOrBlank()) {
                 setTextViewText(R.id.notif_suffix, summary.headlineSuffix)
                 setViewVisibility(R.id.notif_suffix, View.VISIBLE)
-                if (summary.kind in setOf(NotificationKind.DEBIT, NotificationKind.CREDIT, NotificationKind.BILL_DUE)) {
-                    setTextColor(R.id.notif_suffix, badgeFgColor)
-                }
+                setTextColor(
+                    R.id.notif_suffix,
+                    if (summary.kind == NotificationKind.BILL_DUE) badgeFgColor else subtleColor
+                )
             } else {
                 setViewVisibility(R.id.notif_suffix, View.GONE)
             }
@@ -1333,17 +1573,27 @@ object NotificationHelper {
                 Triple(R.id.notif_row_3, R.id.notif_row_3_label, R.id.notif_row_3_value),
                 Triple(R.id.notif_row_4, R.id.notif_row_4_label, R.id.notif_row_4_value)
             )
-            // Keep up to 3 detail rows when bottom pill bar is visible so total height stays comfortable
-            val maxRows = if (bottomPills.any { it != null }) 3 else 4
-            val rows = summary.detailRows.take(maxRows)
-            setViewVisibility(R.id.notif_divider, if (rows.isNotEmpty()) View.VISIBLE else View.GONE)
-            rowTriples.forEachIndexed { idx, (containerId, labelId, valueId) ->
-                if (idx < rows.size) {
-                    setViewVisibility(containerId, View.VISIBLE)
-                    setTextViewText(labelId, rows[idx].first)
-                    setTextViewText(valueId, rows[idx].second)
-                } else {
+            if (showFullBody && fullBodyText.isNotBlank()) {
+                setViewVisibility(R.id.notif_divider, View.VISIBLE)
+                rowTriples.forEach { (containerId, _, _) ->
                     setViewVisibility(containerId, View.GONE)
+                }
+                setViewVisibility(R.id.notif_full_body, View.VISIBLE)
+                setTextViewText(R.id.notif_full_body, fullBodyText)
+            } else {
+                setViewVisibility(R.id.notif_full_body, View.GONE)
+                // Keep up to 3 detail rows when bottom pill bar is visible so total height stays comfortable
+                val maxRows = if (bottomPills.any { it != null }) 3 else 4
+                val rows = summary.detailRows.take(maxRows)
+                setViewVisibility(R.id.notif_divider, if (rows.isNotEmpty()) View.VISIBLE else View.GONE)
+                rowTriples.forEachIndexed { idx, (containerId, labelId, valueId) ->
+                    if (idx < rows.size) {
+                        setViewVisibility(containerId, View.VISIBLE)
+                        setTextViewText(labelId, rows[idx].first)
+                        setTextViewText(valueId, rows[idx].second)
+                    } else {
+                        setViewVisibility(containerId, View.GONE)
+                    }
                 }
             }
             setTextViewText(R.id.notif_hint, hintText)
@@ -1352,7 +1602,7 @@ object NotificationHelper {
 
         builder
             .setContentTitle(summary.fallbackTitle)
-            .setContentText(summary.fallbackText)
+            .setContentText(if (showFullBody) fullBodyText else summary.fallbackText)
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
             .setCustomContentView(collapsed)
             .setCustomBigContentView(expanded)

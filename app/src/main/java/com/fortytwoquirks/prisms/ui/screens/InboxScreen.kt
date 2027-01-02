@@ -129,6 +129,7 @@ fun InboxScreen(
     onArchiveThread: (Long) -> Unit,
     onArchiveThreads: (Set<Long>) -> Unit,
     onMarkThreadsRead: (Set<Long>) -> Unit,
+    onMarkThreadsUnread: (Set<Long>) -> Unit = {},
     onToggleThreadStar: (Long) -> Unit,
     onMarkThreadRead: (Long) -> Unit,
     onMoveSenderCategory: (address: String, category: SmsCategory) -> Unit,
@@ -333,16 +334,25 @@ fun InboxScreen(
                                 modifier = Modifier.size(21.dp)
                             )
                         }
+                        val allSelectedRead = remember(visibleThreads, selectedThreadIds) {
+                            val selected = visibleThreads.filter { it.threadId in selectedThreadIds }
+                            selected.isNotEmpty() && selected.all { it.unreadCount == 0 }
+                        }
                         IconButton(
                             onClick = {
-                                onMarkThreadsRead(selectedThreadIds)
+                                val ids = selectedThreadIds
                                 selectedThreadIds = emptySet()
+                                if (allSelectedRead) {
+                                    onMarkThreadsUnread(ids)
+                                } else {
+                                    onMarkThreadsRead(ids)
+                                }
                             },
                             modifier = Modifier.size(40.dp)
                         ) {
                             Icon(
-                                Icons.Default.MarkEmailRead,
-                                contentDescription = "Mark selected read",
+                                if (allSelectedRead) Icons.Default.MarkEmailUnread else Icons.Default.MarkEmailRead,
+                                contentDescription = if (allSelectedRead) "Mark selected unread" else "Mark selected read",
                                 modifier = Modifier.size(21.dp)
                             )
                         }

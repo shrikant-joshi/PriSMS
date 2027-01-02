@@ -127,6 +127,9 @@ fun SettingsScreen(
     onUpdateSignature: (Boolean, String) -> Unit,
     onOpenQuickReplies: () -> Unit,
     onUpdateNotificationPrefs: (NotificationPreferences) -> Unit,
+    onSetUnreadNudgeInterval: (Int) -> Unit = {},
+    onToggleUnreadNudgeIncludePersonal: (Boolean) -> Unit = {},
+    onTestUnreadNudge: () -> Unit = {},
     onToggleSwapMenuBars: (Boolean) -> Unit,
     onSelectLeftSwipe: (SwipeAction) -> Unit,
     onSelectRightSwipe: (SwipeAction) -> Unit,
@@ -636,6 +639,51 @@ fun SettingsScreen(
                 )
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                Text("Unread Message Nudges", style = MaterialTheme.typography.labelLarge)
+                Text(
+                    "Send one quiet summary notification reminding you about unread conversations (never Promotions or OTPs).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        0 to "Off",
+                        2 to "Every 2h",
+                        6 to "Every 6h",
+                        24 to "Daily"
+                    ).forEach { (hours, label) ->
+                        FilterChip(
+                            selected = settings.unreadNudgeIntervalHours == hours,
+                            onClick = { onSetUnreadNudgeInterval(hours) },
+                            label = { Text(label, style = MaterialTheme.typography.labelMedium) }
+                        )
+                    }
+                }
+                AnimatedVisibility(visible = settings.unreadNudgeIntervalHours > 0) {
+                    Column(modifier = Modifier.padding(top = 6.dp)) {
+                        ToggleRow(
+                            title = "Include all unread Personal",
+                            subtitle = "Off = only conversations you explicitly marked Unread.",
+                            checked = settings.unreadNudgeIncludePersonal,
+                            onCheckedChange = onToggleUnreadNudgeIncludePersonal
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            OutlinedButton(onClick = onTestUnreadNudge) {
+                                Text("Send test nudge", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
                 ToggleRow(
                     title = "Auto-detect smart reminders",
                     subtitle = "Parse bills, train/flight PNRs, movies & deliveries on device.",
@@ -1135,6 +1183,11 @@ private fun SmartNotificationPreviewCard(
                     }
                     Spacer(Modifier.height(6.dp))
                     Row(verticalAlignment = Alignment.Bottom) {
+                        val headlineColor = when (summary.kind) {
+                            NotificationKind.DEBIT -> Color(0xFFEF4444)
+                            NotificationKind.CREDIT -> Color(0xFF22C55E)
+                            else -> MaterialTheme.colorScheme.onSurface
+                        }
                         Text(
                             text = summary.headline,
                             style = MaterialTheme.typography.titleLarge.copy(
@@ -1143,7 +1196,7 @@ private fun SmartNotificationPreviewCard(
                                 fontFeatureSettings = "tnum"
                             ),
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = headlineColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

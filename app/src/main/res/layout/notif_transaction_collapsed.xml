@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/notif_root"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="horizontal"
@@ -30,7 +31,7 @@
                 android:paddingBottom="1dp"
                 android:text="OTP"
                 android:textColor="@color/notif_sky_fg"
-                android:textSize="9.5sp"
+                android:textSize="10sp"
                 android:textStyle="bold"
                 android:letterSpacing="0.06"
                 android:maxLines="1"
@@ -44,7 +45,7 @@
                 android:layout_marginStart="6dp"
                 android:text="HDFCBK"
                 android:textColor="@color/notif_text_muted"
-                android:textSize="12sp"
+                android:textSize="13sp"
                 android:fontFamily="sans-serif-medium"
                 android:maxLines="1"
                 android:ellipsize="end"
@@ -57,13 +58,14 @@
                 android:layout_marginStart="6dp"
                 android:text="Valid 10 min"
                 android:textColor="@color/notif_text_subtle"
-                android:textSize="10.5sp"
+                android:textSize="11.5sp"
                 android:maxLines="1"
                 android:ellipsize="end"
                 android:includeFontPadding="false" />
         </LinearLayout>
 
         <LinearLayout
+            android:id="@+id/notif_collapsed_metrics"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="3dp"
@@ -75,9 +77,9 @@
                 android:id="@+id/notif_headline"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="₹2,450.00"
+                android:text="-₹2,450.00"
                 android:textColor="@color/notif_text_primary"
-                android:textSize="16.5sp"
+                android:textSize="18.5sp"
                 android:fontFamily="sans-serif-medium"
                 android:textStyle="bold"
                 android:fontFeatureSettings="tnum"
@@ -92,7 +94,7 @@
                 android:visibility="gone"
                 android:text="482 913"
                 android:textColor="@color/notif_text_primary"
-                android:textSize="18.5sp"
+                android:textSize="20sp"
                 android:fontFamily="monospace"
                 android:textStyle="bold"
                 android:letterSpacing="0.06"
@@ -107,11 +109,25 @@
                 android:layout_marginStart="7dp"
                 android:text="Zomato • UPI"
                 android:textColor="@color/notif_text_muted"
-                android:textSize="11.5sp"
+                android:textSize="13sp"
                 android:maxLines="1"
                 android:ellipsize="end"
                 android:includeFontPadding="false" />
         </LinearLayout>
+
+        <TextView
+            android:id="@+id/notif_collapsed_full_body"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:visibility="gone"
+            android:text=""
+            android:textColor="@color/notif_text_primary"
+            android:textSize="14sp"
+            android:maxLines="3"
+            android:ellipsize="end"
+            android:lineSpacingMultiplier="1.15"
+            android:includeFontPadding="false" />
     </LinearLayout>
 
     <!-- Right-side inline quick-action icon buttons (up to 2) -->

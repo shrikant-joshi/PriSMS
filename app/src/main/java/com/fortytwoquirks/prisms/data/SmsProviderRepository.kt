@@ -284,6 +284,33 @@ class SmsProviderRepository(private val context: Context) {
         }.getOrDefault(false)
     }
 
+    fun markThreadUnread(threadId: Long): Boolean {
+        if (!isDefaultSmsApp()) return false
+        return runCatching {
+            val latestIncomingId = context.contentResolver.query(
+                Telephony.Sms.CONTENT_URI,
+                arrayOf(Telephony.Sms._ID),
+                "${Telephony.Sms.THREAD_ID} = ? AND ${Telephony.Sms.TYPE} = ?",
+                arrayOf(threadId.toString(), Telephony.Sms.MESSAGE_TYPE_INBOX.toString()),
+                "${Telephony.Sms.DATE} DESC LIMIT 1"
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getLong(0) else null
+            } ?: return@runCatching false
+
+            val values = ContentValues().apply {
+                put(Telephony.Sms.READ, 0)
+                put(Telephony.Sms.SEEN, 0)
+            }
+            val updated = context.contentResolver.update(
+                Telephony.Sms.CONTENT_URI,
+                values,
+                "${Telephony.Sms._ID} = ?",
+                arrayOf(latestIncomingId.toString())
+            )
+            updated > 0
+        }.getOrDefault(false)
+    }
+
     fun markSmsRead(smsId: Long): Boolean {
         if (!isDefaultSmsApp()) return false
         return runCatching {

@@ -288,13 +288,23 @@ object TransactionSummaryExtractor {
                 extractCounterparty(body, debitMerchantPatterns)
             }
 
-            val suffix = when {
+            val displayHeadline = when (kind) {
+                NotificationKind.DEBIT -> "-$txnAmount"
+                NotificationKind.CREDIT -> "+$txnAmount"
+                else -> txnAmount
+            }
+            val verbLabel = when {
                 isRefund -> "refunded"
                 isCredit -> "credited"
                 isBillPaid -> "received"
                 lower.contains("withdrawn") -> "withdrawn"
                 lower.contains("spent") -> "spent"
                 else -> "debited"
+            }
+            val suffix = when (kind) {
+                NotificationKind.DEBIT -> if (lower.contains("withdrawn")) "ATM" else null
+                NotificationKind.CREDIT -> null
+                else -> verbLabel
             }
 
             val subtitleParts = buildList {
@@ -324,7 +334,11 @@ object TransactionSummaryExtractor {
             }
 
             val title = buildString {
-                append("$txnAmount $suffix")
+                if (kind == NotificationKind.DEBIT || kind == NotificationKind.CREDIT) {
+                    append(displayHeadline)
+                } else {
+                    append("$txnAmount $verbLabel")
+                }
                 if (merchant != null) append(" • $merchant")
             }
             val fallbackText = buildList {
@@ -336,7 +350,7 @@ object TransactionSummaryExtractor {
             }.joinToString(" • ").ifBlank { stripBoilerplate(body) }
 
             val shareSummary = buildList {
-                add("$txnAmount $suffix")
+                add("$txnAmount $verbLabel")
                 merchant?.let { add((if (isCredit) "from " else "to ") + it) }
                 rail?.let { add("via $it") }
                 accountInfo?.let { add(it.second) }
@@ -347,7 +361,7 @@ object TransactionSummaryExtractor {
                 kind = kind,
                 badgeLabel = badge,
                 senderLabel = sender,
-                headline = txnAmount,
+                headline = displayHeadline,
                 headlineSuffix = suffix,
                 subtitle = subtitle,
                 detailRows = detailRows,
